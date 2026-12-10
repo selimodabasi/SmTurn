@@ -1,0 +1,21 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+	  <ApplicationIcon>Images\smturn.ico</ApplicationIcon>
+	  <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UserSecretsId>3e763eb8-cc9a-45d8-adc7-d663adaae743</UserSecretsId>
+  </PropertyGroup>
+	<ItemGroup>
+		<!-- Pencere ikonları için: exe'nin içine gömülür -->
+		<EmbeddedResource Include="Images\smturn.ico" LogicalName="SmTurn.smturn.ico" />
+
+		<!-- .smt dosya ikonu: exe'nin yanına kopyalanır (Images klasörü olmadan) -->
+		<None Update="Images\smturn-doc.ico" CopyToOutputDirectory="PreserveNewest" Link="smturn-doc.ico" />
+	</ItemGroup>
+
+
+</Project>
