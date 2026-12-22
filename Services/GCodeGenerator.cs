@@ -67,6 +67,8 @@ public sealed class GCodeGenerator
             CamOperation? prev = i > 0 ? ops[i - 1] : null;               // ← önceki işlem
             CamOperation? next = i + 1 < ops.Count ? ops[i + 1] : null;   // ← sonraki işlem
 
+            Note($"SMTURN_OP={i + 1}");
+
             BeginOperation(op, i + 1, prev);
 
             if (op.IsFacePart)
@@ -258,12 +260,7 @@ public sealed class GCodeGenerator
             ? ArcProfile(z1, r1, z2, r2, rad, ccw)
             : _ => op.X / 2;
 
-        double stock = MaxStock(before, prof, z1, z2, inner);
-        if (stock < 0.001)
-        {
-            Comment("KALDIRILACAK MALZEME YOK - ATLANDI");
-            return;
-        }
+        
 
         // ---- Takım açısı: arka kenar profile çarpmasın ----
         if (hasArc)
@@ -284,7 +281,33 @@ public sealed class GCodeGenerator
             }
         }
 
-        double rawD = RawD(before, z1, z2, inner);
+        double stock;
+        double rawD;
+
+        if (inner)
+        {
+            var measured = MeasureInnerTurningStock(before, prof, z1, z2);
+            stock = measured.Stock;
+            rawD = measured.RawD;
+
+            if (!double.IsNaN(measured.MinIdZ))
+            {
+                Comment($"IC STOK MIN ID {N(rawD)} Z{N(measured.MinIdZ)} " +
+                        $"BOS HUCRE {measured.EmptyCells}");
+            }
+        }
+        else
+        {
+            stock = MaxStock(before, prof, z1, z2, false);
+            rawD = RawD(before, z1, z2, false);
+        }
+
+        if (stock < 0.001)
+        {
+            Comment("KALDIRILACAK MALZEME YOK - ATLANDI");
+            return;
+        }
+
         double zApp = z1 - zs * _opt.SafeZ;
         double x1 = 2 * r1, x2 = 2 * r2;
         double clr = inner
@@ -666,6 +689,61 @@ public sealed class GCodeGenerator
     // ================================================================
     //  GEOMETRİ YARDIMCILARI
     // ================================================================
+
+    private static (double Stock, double RawD, double MinIdZ, int EmptyCells)
+    MeasureInnerTurningStock(
+        StockModel m, Func<double, double> prof, double z1, double z2)
+    {
+        double lo = Math.Max(Math.Min(z1, z2), m.ZMin);
+        double hi = Math.Min(Math.Max(z1, z2), m.ZMax);
+
+        if (hi <= lo || m.Count == 0)
+            return (0, 0, double.NaN, 0);
+
+        double maxStock = 0;
+        double minInnerR = double.PositiveInfinity;
+        double minIdZ = double.NaN;
+        int emptyCells = 0;
+
+        int first = Math.Clamp((int)Math.Floor((lo - m.ZMin) / m.Step), 0, m.Count - 1);
+        int last = Math.Clamp((int)Math.Ceiling((hi - m.ZMin) / m.Step) - 1, 0, m.Count - 1);
+
+        for (int i = first; i <= last; i++)
+        {
+            double cellLo = m.ZMin + i * m.Step;
+            double a = Math.Max(lo, cellLo);
+            double b = Math.Min(hi, cellLo + m.Step);
+            if (b <= a) continue;
+
+            double innerR = m.Inner[i];
+            double outerR = m.Outer[i];
+
+            // Yalnızca duvarı kalmamış kesiti atla.
+            // İç yarıçap 0 ama dış yarıçap pozitifse kesit DOLUDUR.
+            if (outerR <= innerR)
+            {
+                emptyCells++;
+                continue;
+            }
+
+            double mid = (a + b) * 0.5;
+
+            if (innerR < minInnerR)
+            {
+                minInnerR = innerR;
+                minIdZ = mid;
+            }
+
+            double targetR = Math.Max(prof(a), Math.Max(prof(mid), prof(b)));
+            maxStock = Math.Max(maxStock, targetR - innerR);
+        }
+
+        if (double.IsPositiveInfinity(minInnerR))
+            return (0, 0, double.NaN, emptyCells);
+
+        return (maxStock, 2 * minInnerR, minIdZ, emptyCells);
+    }
+
     private static double MaxStock(StockModel m, Func<double, double> prof, double z1, double z2, bool inner)
     {
         double lo = Math.Max(Math.Min(z1, z2), m.ZMin), hi = Math.Min(Math.Max(z1, z2), m.ZMax);

@@ -1,109 +1,281 @@
-﻿using System.ComponentModel;
+﻿using System;
+using System.ComponentModel;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
 
 namespace SmTurn.UI.Controls;
 
-/// <summary>Çift tıkla açılan, operasyon parametrelerini düzenleyen panel.</summary>
 [DesignerCategory("Code")]
 public sealed class OperationCallout : Control
 {
-    public const int HeaderH = 34;
+    public const int HeaderH = 46;
+    private const int Radius = 18;
 
-    private static readonly Color C_Back = Color.FromArgb(28, 33, 43);
-    private static readonly Color C_Head = Color.FromArgb(38, 45, 58);
-    private static readonly Color C_Accent = Color.FromArgb(0, 122, 204);
-    private static readonly Color C_Line = Color.FromArgb(45, 52, 64);
+    private readonly Label title;
+    private readonly Button close;
+    private readonly OperatorPropertyGrid editor;
+    private readonly Font titleFont;
+    private readonly Font closeFont;
 
-    private readonly Label lblTitle;
-    private readonly Label lblClose;
-    private Point dragStart;
+    private Form? dialogHost;
     private bool dragging;
+    private Point mouseStart;
+    private Point locationStart;
 
-    public PropertyGrid Grid { get; }
+    public PropertyGrid Grid => editor;
     public event EventHandler? CloseRequested;
 
     public OperationCallout()
     {
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
-                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        BackColor = C_Back;
-        Size = new Size(330, 400);
-        Padding = new Padding(2, HeaderH, 2, 2);
+        SetStyle(
+            ControlStyles.UserPaint |
+            ControlStyles.AllPaintingInWmPaint |
+            ControlStyles.OptimizedDoubleBuffer |
+            ControlStyles.ResizeRedraw, true);
 
-        Grid = new PropertyGrid
-        {
-            Dock = DockStyle.Fill,
-            ToolbarVisible = false,
-            HelpVisible = false,
-            PropertySort = PropertySort.Categorized,
-            BackColor = C_Back,
-            ViewBackColor = C_Back,
-            ViewForeColor = Color.White,
-            ForeColor = Color.White,
-            LineColor = C_Line,
-            CategoryForeColor = Color.DeepSkyBlue,
-            CategorySplitterColor = C_Line,
-            CommandsBackColor = C_Back,
-            HelpBackColor = C_Back,
-            HelpForeColor = Color.White,
-            DisabledItemForeColor = Color.FromArgb(127, 255, 255, 255)
-        };
+        BackColor = OperatorPropertyGrid.Body;
+        ForeColor = OperatorPropertyGrid.TextHi;
 
-        lblTitle = new Label
+        titleFont = new Font("Segoe UI", 11.5f, FontStyle.Bold);
+        closeFont = new Font("Segoe UI", 13f, FontStyle.Bold);
+
+        title = new Label
         {
             AutoSize = false,
-            Location = new Point(10, 2),
-            Size = new Size(Width - 50, HeaderH - 4),
-            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-            BackColor = C_Head,
-            ForeColor = Color.White,
-            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            AutoEllipsis = true,
             TextAlign = ContentAlignment.MiddleLeft,
+            BackColor = OperatorPropertyGrid.Header,
+            ForeColor = OperatorPropertyGrid.Peach,
+            Font = titleFont,
             Cursor = Cursors.SizeAll
         };
-        lblTitle.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) { dragging = true; dragStart = e.Location; } };
-        lblTitle.MouseUp += (_, _) => dragging = false;
-        lblTitle.MouseMove += (_, e) =>
+
+        close = new Button
         {
-            if (!dragging || Parent is null) return;
-            int x = Math.Clamp(Left + e.X - dragStart.X, 0, Math.Max(0, Parent.ClientSize.Width - Width));
-            int y = Math.Clamp(Top + e.Y - dragStart.Y, 0, Math.Max(0, Parent.ClientSize.Height - HeaderH));
-            Location = new Point(x, y);
+            Text = "×",
+            AccessibleName = "Pencereyi kapat",
+            Font = closeFont,
+            FlatStyle = FlatStyle.Flat,
+            UseVisualStyleBackColor = false,
+            BackColor = OperatorPropertyGrid.Header,
+            ForeColor = OperatorPropertyGrid.Peach,
+            Cursor = Cursors.Hand,
+            TabStop = true,
+            Padding = Padding.Empty,
+            Margin = Padding.Empty
         };
 
-        lblClose = new Label
-        {
-            Text = "✕",
-            AutoSize = false,
-            Size = new Size(28, 24),
-            Location = new Point(Width - 34, 5),
-            Anchor = AnchorStyles.Top | AnchorStyles.Right,
-            BackColor = C_Head,
-            ForeColor = Color.White,
-            Font = new Font("Segoe UI", 10f),
-            TextAlign = ContentAlignment.MiddleCenter,
-            Cursor = Cursors.Hand
-        };
-        lblClose.MouseEnter += (_, _) => lblClose.BackColor = Color.FromArgb(180, 60, 60);
-        lblClose.MouseLeave += (_, _) => lblClose.BackColor = C_Head;
-        lblClose.Click += (_, _) => CloseRequested?.Invoke(this, EventArgs.Empty);
+        close.FlatAppearance.BorderSize = 0;
+        close.FlatAppearance.MouseOverBackColor = Color.FromArgb(91, 66, 55);
+        close.FlatAppearance.MouseDownBackColor = Color.FromArgb(108, 75, 61);
+        close.Click += (_, _) => CloseRequested?.Invoke(this, EventArgs.Empty);
 
-        Controls.Add(Grid);
-        Controls.Add(lblTitle);
-        Controls.Add(lblClose);
-        lblTitle.BringToFront();
-        lblClose.BringToFront();
+        editor = new OperatorPropertyGrid(quickMode: true);
+
+        Controls.Add(title);
+        Controls.Add(close);
+        Controls.Add(editor);
+
+        title.MouseDown += StartDrag;
+        title.MouseMove += MoveDrag;
+        title.MouseUp += (_, _) => title.Capture = false;
+        title.MouseCaptureChanged += (_, _) => dragging = false;
+
+        Size = new Size(345, 225);
+        ArrangeCard();
     }
 
     public void ShowFor(CamOperation op)
     {
-        lblTitle.Text = $"✎  {op.Name}";
-        Grid.SelectedObject = op;
+        AttachDialogIfNeeded();
+
+        title.Text = op.Name;
+        editor.SelectedObject = op;
+        editor.OpenGeometry();
     }
 
     public void RefreshGrid()
     {
-        if (Grid.SelectedObject is CamOperation op) lblTitle.Text = $"✎  {op.Name}";
-        Grid.Refresh();
+        if (editor.SelectedObject is CamOperation op)
+            title.Text = op.Name;
+
+        editor.Refresh();
+    }
+
+    private void AttachDialogIfNeeded()
+    {
+        // Tuval popup'ının ebeveyni picCanvas'tır: bu koşula girmez.
+        // Yalnız önceki liste çift tık kodunun açtığı tek-kontrollü
+        // FixedDialog üzerinde Windows'un kare başlığını kaldır.
+        if (dialogHost is not null ||
+            Dock != DockStyle.Fill ||
+            Parent is not Form host ||
+            host.FormBorderStyle != FormBorderStyle.FixedDialog ||
+            host.Controls.Count != 1)
+            return;
+
+        dialogHost = host;
+
+        Size previousClient = host.ClientSize;
+        host.FormBorderStyle = FormBorderStyle.None;
+        host.BackColor = OperatorPropertyGrid.Body;
+        host.ClientSize = previousClient;
+
+        host.SizeChanged += DialogSizeChanged;
+        RoundDialog();
+    }
+
+    private void DialogSizeChanged(object? sender, EventArgs e) => RoundDialog();
+
+    private void RoundDialog()
+    {
+        if (dialogHost is not { IsDisposed: false } host) return;
+        ApplyRoundedRegion(host, LogicalToDeviceUnits(Radius));
+    }
+
+    private void StartDrag(object? sender, MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left) return;
+        if (dialogHost is null && Dock != DockStyle.None) return;
+
+        dragging = true;
+        mouseStart = MousePosition;
+        locationStart = dialogHost?.Location ?? Location;
+        title.Capture = true;
+    }
+
+    private void MoveDrag(object? sender, MouseEventArgs e)
+    {
+        if (!dragging) return;
+
+        Point now = MousePosition;
+        int x = locationStart.X + now.X - mouseStart.X;
+        int y = locationStart.Y + now.Y - mouseStart.Y;
+
+        if (dialogHost is not null)
+        {
+            dialogHost.Location = new Point(x, y);
+            return;
+        }
+
+        if (Parent is null) return;
+
+        Location = new Point(
+            Math.Clamp(x, 0, Math.Max(0, Parent.ClientSize.Width - Width)),
+            Math.Clamp(y, 0, Math.Max(0, Parent.ClientSize.Height - Height)));
+    }
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        ArrangeCard();
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        ArrangeCard();
+        RoundDialog();
+    }
+
+    private void ArrangeCard()
+    {
+        if (title is null || close is null || editor is null ||
+            Width < 2 || Height < 2)
+            return;
+
+        int h = Math.Min(LogicalToDeviceUnits(HeaderH), Height - 1);
+        int left = LogicalToDeviceUnits(17);
+        int right = LogicalToDeviceUnits(11);
+        int closeWidth = LogicalToDeviceUnits(32);
+        int top = LogicalToDeviceUnits(5);
+        int gap = LogicalToDeviceUnits(7);
+
+        close.SetBounds(
+            Math.Max(0, Width - right - closeWidth),
+            top,
+            closeWidth,
+            Math.Max(1, h - 2 * top));
+
+        title.SetBounds(
+            left,
+            top,
+            Math.Max(1, close.Left - left - gap),
+            Math.Max(1, h - 2 * top));
+
+        // Editör başlıktan sonra başlar. Alt köşeler için de pay bırakılır.
+        editor.SetBounds(
+            gap,
+            h + 1,
+            Math.Max(1, Width - 2 * gap),
+            Math.Max(1, Height - h - LogicalToDeviceUnits(12)));
+
+        ApplyRoundedRegion(this, LogicalToDeviceUnits(Radius));
+        Invalidate();
+    }
+
+    private static void ApplyRoundedRegion(Control target, int radius)
+    {
+        int w = target.ClientSize.Width;
+        int h = target.ClientSize.Height;
+        if (w < 2 || h < 2) return;
+
+        using var path = MakePath(new RectangleF(0, 0, w, h), radius);
+
+        // Region kontrolün mülkiyetine geçer. Burada using ile kapatma.
+        target.Region = new Region(path);
+    }
+
+    private static GraphicsPath MakePath(RectangleF r, float radius)
+    {
+        var path = new GraphicsPath();
+        float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+
+        if (d < 2)
+        {
+            path.AddRectangle(r);
+            return path;
+        }
+
+        path.AddArc(r.Left, r.Top, d, d, 180, 90);
+        path.AddArc(r.Right - d, r.Top, d, d, 270, 90);
+        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        path.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        if (Width < 3 || Height < 3) return;
+
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+
+        int h = Math.Min(LogicalToDeviceUnits(HeaderH), Height - 1);
+        int radius = LogicalToDeviceUnits(Radius);
+
+        using var outer = MakePath(
+            new RectangleF(.5f, .5f, Width - 1f, Height - 1f), radius);
+
+        var state = g.Save();
+        g.SetClip(outer, CombineMode.Intersect);
+
+        using (var body = new SolidBrush(OperatorPropertyGrid.Body))
+            g.FillRectangle(body, ClientRectangle);
+
+        using (var head = new SolidBrush(OperatorPropertyGrid.Header))
+            g.FillRectangle(head, 0, 0, Width, h);
+
+        using (var divider = new Pen(Color.FromArgb(105, 81, 66)))
+            g.DrawLine(divider, 0, h, Width, h);
+
+        g.Restore(state);
+
+        using var outline = new Pen(OperatorPropertyGrid.Copper);
+        g.DrawPath(outline, outer);
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -113,15 +285,24 @@ public sealed class OperationCallout : Control
             CloseRequested?.Invoke(this, EventArgs.Empty);
             return true;
         }
+
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
-    protected override void OnPaint(PaintEventArgs e)
+    protected override void Dispose(bool disposing)
     {
-        var g = e.Graphics;
-        g.Clear(C_Back);
-        using (var b = new SolidBrush(C_Head)) g.FillRectangle(b, 0, 0, Width, HeaderH);
-        using (var b = new SolidBrush(C_Accent)) g.FillRectangle(b, 0, 0, Width, 2);
-        using (var p = new Pen(C_Accent)) g.DrawRectangle(p, 0, 0, Width - 1, Height - 1);
+        if (disposing && dialogHost is not null)
+        {
+            dialogHost.SizeChanged -= DialogSizeChanged;
+            dialogHost = null;
+        }
+
+        base.Dispose(disposing);
+
+        if (disposing)
+        {
+            titleFont?.Dispose();
+            closeFont?.Dispose();
+        }
     }
 }

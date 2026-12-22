@@ -1,147 +1,25 @@
-﻿using System.ComponentModel;
+﻿using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Globalization;
+using System.Linq;
 using System.Reflection;
 using System.Text.RegularExpressions;
+using System.Windows.Forms;
 using SmTurn.Core.Models;
 
 namespace SmTurn.UI.Controls;
 
-/// <summary>
-/// Takım önizlemesi. Takım sapı Z eksenine paraleldir.
-/// Kesme Yönü (R/L/N) = Z ilerleme yönü.
-/// İş Mili (M03/M04) = alttan / üstten kesim (iç takımlarda ters).
-/// Matkap ve kılavuz eksen üzerinde çizilir.
-/// </summary>
 [DesignerCategory("Code")]
 public sealed class ToolPreview : Control
 {
-    // ================================================================
-    //  TAKIM BİLGİSİ
-    // ================================================================
     private enum Shape { Turn, Groove, Thread, Drill, Tap }
-
-    /// <param name="ZFeed">-1 = Z− (sağdan sola), +1 = Z+ (soldan sağa), 0 = iki yön</param>
     private readonly record struct ToolInfo(Shape Shape, bool Inner, bool M04, int ZFeed);
 
     private static readonly CultureInfo Tr = CultureInfo.GetCultureInfo("tr-TR");
-
-    private static string GetTCode(CuttingTool t) => t.TCode;
-    private static string GetName(CuttingTool t) => t.Name ?? "";
-    private static string GetHandLetter(CuttingTool t) => t.Hand.ToString()[..1];
-    private static double GetNoseRadius(CuttingTool t) => t.NoseRadius;
-
-    private static ToolInfo GetInfo(CuttingTool t)
-    {
-        object? v = ReadProp(t, "Type", "ToolType", "Kind", "Category", "ToolCategory");
-        string en = (v?.ToString() ?? "").ToLowerInvariant();
-        string tr = (v is Enum e ? EnumText(e) : v?.ToString() ?? GetName(t)).ToLower(Tr);
-
-        bool Has(params string[] keys) => keys.Any(k => en.Contains(k) || tr.Contains(k));
-
-        Shape shape =
-            Has("tap", "kılavuz", "kilavuz") ? Shape.Tap :
-            Has("drill", "matkap", "punta", "center", "delme") ? Shape.Drill :
-            Has("thread", "diş") ? Shape.Thread :
-            Has("groov", "parting", "cutoff", "kanal", "parça kesme") ? Shape.Groove :
-                                                                       Shape.Turn;
-
-        bool inner = Has("internal", "inner", "inside", "boring", "bore", "iç", "delik kater")
-                     || ReadProp(t, "IsInternal") is true;
-
-        object? sp = ReadProp(t, "Spindle", "SpindleDirection", "SpindleDir", "Rotation");
-        string spTxt = (sp?.ToString() ?? "").ToUpperInvariant();
-        bool m04 = spTxt.Contains("M04") || spTxt.Contains("CCW");
-
-        string hn = t.Hand.ToString().ToUpperInvariant();
-        int zf = hn.StartsWith('L') ? 1 : hn.StartsWith('N') ? 0 : -1;
-
-        return new ToolInfo(shape, inner, m04, zf);
-    }
-
-    private static string GetTypeText(CuttingTool t)
-    {
-        object? v = ReadProp(t, "Type", "ToolType", "Kind", "Category", "ToolCategory");
-        return v switch
-        {
-            Enum en => EnumText(en),
-            null => "",
-            _ => v.ToString() ?? ""
-        };
-    }
-
-    private static double GetInsertAngle(CuttingTool t)
-    {
-        if (ReadNum(t, "InsertAngle", "NoseAngle", "TipAngle", "CornerAngle") is double ang) return ang;
-
-        object? shape = ReadProp(t, "InsertShape", "Shape");
-        if (shape is not null)
-        {
-            string txt = shape is Enum se ? shape + " " + EnumText(se) : shape.ToString() ?? "";
-            if (AngleFromDigits(txt) is double d1) return d1;
-            if (AngleFromIsoLetter(txt) is double s1) return s1;
-        }
-
-        object? iso = ReadProp(t, "InsertCode", "IsoCode", "InsertIso", "InsertDesignation");
-        if (iso is string isoText && AngleFromIsoLetter(isoText) is double s2) return s2;
-
-        return 80;
-    }
-
-    private static double? AngleFromDigits(string text)
-    {
-        foreach (Match m in Regex.Matches(text, @"\d+"))
-            if (int.TryParse(m.Value, out int v) && v >= 30 && v <= 90) return v;
-        return null;
-    }
-
-    private static double? AngleFromIsoLetter(string? code)
-    {
-        if (string.IsNullOrWhiteSpace(code)) return null;
-        return char.ToUpperInvariant(code.Trim()[0]) switch
-        {
-            'C' => 80,
-            'D' => 55,
-            'E' => 75,
-            'K' => 55,
-            'M' => 86,
-            'S' => 90,
-            'T' => 60,
-            'V' => 35,
-            'W' => 80,
-            'R' => 90,
-            _ => null
-        };
-    }
-
-    private static object? ReadProp(object obj, params string[] names)
-    {
-        var type = obj.GetType();
-        foreach (var n in names)
-        {
-            var p = type.GetProperty(n, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
-            if (p is not null && p.CanRead && p.GetIndexParameters().Length == 0)
-                return p.GetValue(obj);
-        }
-        return null;
-    }
-
-    private static double? ReadNum(object obj, params string[] names)
-    {
-        object? v = ReadProp(obj, names);
-        if (v is null or Enum) return null;
-        try
-        {
-            double d = Convert.ToDouble(v, CultureInfo.InvariantCulture);
-            return d > 0 ? d : null;
-        }
-        catch { return null; }
-    }
-
-    // ================================================================
-    //  RENKLER
-    // ================================================================
     private static readonly Color C_Back = Color.FromArgb(22, 26, 33);
     private static readonly Color C_Grid = Color.FromArgb(32, 38, 48);
     private static readonly Color C_Footer = Color.FromArgb(28, 33, 42);
@@ -180,487 +58,559 @@ public sealed class ToolPreview : Control
     }
 
     // ================================================================
-    //  ANA ÇİZİM
+    // TAKIM KATALOĞU
+    // ================================================================
+    private static object? ReadProp(object obj, params string[] names)
+    {
+        var type = obj.GetType();
+        foreach (string name in names)
+        {
+            var p = type.GetProperty(name, BindingFlags.Public |
+                                          BindingFlags.Instance |
+                                          BindingFlags.IgnoreCase);
+            if (p is null || !p.CanRead || p.GetIndexParameters().Length != 0) continue;
+            if (p.GetValue(obj) is { } value) return value;
+        }
+        return null;
+    }
+
+    private static double? ReadNum(object obj, params string[] names)
+    {
+        foreach (string name in names)
+        {
+            object? v = ReadProp(obj, name);
+            if (v is null or Enum) continue;
+            try
+            {
+                double d = Convert.ToDouble(v, CultureInfo.InvariantCulture);
+                if (double.IsFinite(d) && d > 0) return d;
+            }
+            catch (FormatException) { }
+            catch (InvalidCastException) { }
+            catch (OverflowException) { }
+        }
+        return null;
+    }
+
+    private static double? Diameter(CuttingTool t) =>
+        ReadNum(t, "Diameter", "ToolDiameter", "DrillDiameter", "Dia");
+
+    private static double? GrooveWidth(CuttingTool t) =>
+        ReadNum(t, "Width", "GrooveWidth", "InsertWidth");
+
+    private static string EnumText(Enum v) =>
+        v.GetType().GetField(v.ToString())?
+            .GetCustomAttribute<DescriptionAttribute>()?.Description ?? v.ToString();
+
+    private static string GetTypeText(CuttingTool t)
+    {
+        object? v = ReadProp(t, "Type", "ToolType", "Kind", "Category", "ToolCategory");
+        return v is Enum e ? EnumText(e) : v?.ToString() ?? "";
+    }
+
+    private static ToolInfo GetInfo(CuttingTool t)
+    {
+        object? type = ReadProp(t, "Type", "ToolType", "Kind", "Category", "ToolCategory");
+        string raw = (type?.ToString() ?? "").ToLowerInvariant();
+        string text = ((type is Enum e ? EnumText(e) : type?.ToString()) ?? "").ToLower(Tr);
+        string name = (t.Name ?? "").ToLower(Tr);
+
+        bool Has(params string[] words) =>
+            words.Any(w => raw.Contains(w) || text.Contains(w) || name.Contains(w));
+
+        Shape shape =
+            Has("tap", "kılavuz", "kilavuz") ? Shape.Tap :
+            Has("drill", "matkap", "punta", "center", "delme") ? Shape.Drill :
+            Has("thread", "diş") ? Shape.Thread :
+            Has("groov", "parting", "cutoff", "cut-off", "kanal", "kesme bıçağı",
+                "parça kesme") || name.StartsWith("kesme") ? Shape.Groove :
+            Shape.Turn;
+
+        bool inner = Has("internal", "inner", "inside", "boring", "bore", "iç", "delik kater")
+                     || ReadProp(t, "IsInternal") is true;
+        string sp = (ReadProp(t, "Spindle", "SpindleDirection", "SpindleDir", "Rotation")
+                     ?.ToString() ?? "").ToUpperInvariant();
+        string hand = t.Hand.ToString().ToUpperInvariant();
+
+        return new ToolInfo(shape, inner, sp.Contains("M04") || sp.Contains("CCW"),
+            hand.StartsWith('L') ? 1 : hand.StartsWith('N') ? 0 : -1);
+    }
+
+    private static float InsertAngle(CuttingTool t)
+    {
+        if (ReadNum(t, "InsertAngle", "NoseAngle", "TipAngle", "CornerAngle")
+            is double angle && angle >= 30 && angle <= 90) return (float)angle;
+
+        object? shape = ReadProp(t, "InsertShape", "Shape");
+        string text = shape is Enum e ? $"{e} {EnumText(e)}" : shape?.ToString() ?? "";
+        foreach (Match m in Regex.Matches(text, @"\d+"))
+            if (int.TryParse(m.Value, out int n) && n >= 30 && n <= 90) return n;
+
+        static float? Iso(string? s) => string.IsNullOrWhiteSpace(s) ? null :
+            char.ToUpperInvariant(s.Trim()[0]) switch
+            {
+                'C' or 'W' => 80f,
+                'D' or 'K' => 55f,
+                'E' => 75f,
+                'M' => 86f,
+                'S' or 'R' => 90f,
+                'T' => 60f,
+                'V' => 35f,
+                _ => null
+            };
+
+        return Iso(text) ?? Iso(ReadProp(t, "InsertCode", "IsoCode", "InsertIso",
+                                             "InsertDesignation")?.ToString()) ?? 80f;
+    }
+
+    // ================================================================
+    // SİMÜLASYON: PARÇA, ETİKET VE EKSEN ÇİZMEDEN YALNIZ TAKIMI ÇİZER
+    // anchor: ekran pikseli; pixelsPerMm: gerçek uzunluk için piksel/mm.
+    // Graphics, ekran koordinatlarında olmalı (ikinci kamera dönüşümü yok).
+    // ================================================================
+    public static void DrawAtNcPoint(Graphics g, CuttingTool tool, PointF anchor,
+        float pixelsPerMm, bool upperSide, bool innerOperation, bool leftEdgeReference)
+    {
+        if (!float.IsFinite(pixelsPerMm) || pixelsPerMm <= 0 ||
+            !float.IsFinite(anchor.X) || !float.IsFinite(anchor.Y)) return;
+
+        const float unit = 4f;
+        ToolInfo info = GetInfo(tool);
+        var state = g.Save();
+        try
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TranslateTransform(anchor.X, anchor.Y);
+            g.ScaleTransform(pixelsPerMm / unit, pixelsPerMm / unit);
+
+            if (info.Shape is Shape.Drill or Shape.Tap)
+            {
+                if (Diameter(tool) is not double diameter) return;
+                float radius = (float)(0.5 * diameter * unit);
+                bool tap = info.Shape == Shape.Tap;
+                double pointAngle = ReadNum(tool, "PointAngle", "DrillPointAngle") ?? 118;
+                if (pointAngle < 10 || pointAngle >= 180) pointAngle = 118;
+                float cone = (float)(radius / Math.Tan(pointAngle * Math.PI / 360));
+
+                // Boy bilgisi yoksa gövde boyu yalnız görseldir.
+                float cutting = Math.Max(5 * radius, 15 * unit);
+                PaintAxialTool(g, tap, 0, 0, radius, cone,
+                    cutting + cone, cutting + cone + Math.Max(3 * radius, 10 * unit));
+                return;
+            }
+
+            // Operasyondaki sol kenar referansı, kanal/kesme geometrisini belirler.
+            Shape shape = leftEdgeReference ? Shape.Groove : info.Shape;
+            float side = upperSide ? -1f : 1f;
+            float outDir = innerOperation ? -side : side;
+            float s = (innerOperation ? 2.6f : 4.8f) * unit;
+            float height = (innerOperation ? 2.8f : 5.5f) * unit;
+            float reach = (innerOperation ? 26f : 22f) * unit;
+
+            float width = shape == Shape.Groove && GrooveWidth(tool) is double w
+                ? (float)w * unit : s * 0.495f;
+            float cx = leftEdgeReference ? width / 2 : 0;
+
+            PaintRadialTool(g, new PointF(cx, 0), shape, InsertAngle(tool),
+                info.ZFeed, outDir, s, height, reach, width);
+        }
+        finally { g.Restore(state); }
+    }
+
+    // ================================================================
+    // FORM1: TAKIM ÖNİZLEMESİ
     // ================================================================
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics;
+        base.OnPaint(e);
+        Graphics g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
         g.Clear(C_Back);
-
         const int headerH = 40, footerH = 34;
         var area = new RectangleF(0, headerH, Width, Math.Max(10, Height - headerH - footerH));
-        DrawGrid(g, area);
 
-        if (_tool is null)
+        using (var grid = new Pen(C_Grid))
+        {
+            for (float x = 0; x < area.Right; x += 20) g.DrawLine(grid, x, area.Top, x, area.Bottom);
+            for (float y = area.Top; y < area.Bottom; y += 20) g.DrawLine(grid, 0, y, area.Right, y);
+        }
+
+        if (_tool is not { } tool)
         {
             TextRenderer.DrawText(g, "Takım seçilmedi", Font, ClientRectangle, C_TextDim,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             return;
         }
 
-        var info = GetInfo(_tool);
-        float angle = (float)GetInsertAngle(_tool);
-        if (angle < 30 || angle > 90) angle = 80;
+        ToolInfo info = GetInfo(tool);
+        float angle = InsertAngle(tool);
+        var st = g.Save();
+        try
+        {
+            g.SetClip(area, CombineMode.Intersect);
+            if (info.Shape is Shape.Drill or Shape.Tap) DrawAxial(g, area, info);
+            else DrawRadial(g, area, info, angle);
+            DrawAxes(g, new PointF(area.Left + 14, area.Bottom - 10));
+        }
+        finally { g.Restore(st); }
 
-        var oldClip = g.Clip;
-        g.SetClip(area);
-        if (info.Shape is Shape.Drill or Shape.Tap) DrawAxial(g, area, info);
-        else DrawRadial(g, area, info, angle);
-        DrawAxes(g, new PointF(area.Left + 14, area.Bottom - 10));
-        g.Clip = oldClip;
-
-        DrawHeader(g, info);
-        DrawFooter(g, footerH, info, angle);
+        DrawHeader(g, tool, info);
+        DrawFooter(g, footerH, tool, info, angle);
     }
 
-    private void DrawGrid(Graphics g, RectangleF a)
+    private void DrawRadial(Graphics g, RectangleF a, ToolInfo info, float angle)
     {
-        using var p = new Pen(C_Grid, 1f);
-        for (float x = 0; x < a.Right; x += 20) g.DrawLine(p, x, a.Top, x, a.Bottom);
-        for (float y = a.Top; y < a.Bottom; y += 20) g.DrawLine(p, a.Left, y, a.Right, y);
-    }
-
-    // ================================================================
-    //  TORNA / KANAL / DİŞ (İÇ ve DIŞ)
-    // ================================================================
-    private void DrawRadial(Graphics g, RectangleF a, ToolInfo info, float noseAngle)
-    {
-        float H = a.Height, W = a.Width;
-        float cy = a.Top + H / 2f;
-        float L0 = a.Left - 2;
-        float xFace = a.Left + W * 0.70f;   // iş parçası alın yüzü
-        float xn = a.Left + W * 0.40f;   // uç burnunun Z konumu
-        float dc = H * 0.05f;            // talaş derinliği
-
+        float h = a.Height, cy = a.Top + h / 2, left = a.Left - 2;
+        float face = a.Left + a.Width * 0.70f, xn = a.Left + a.Width * 0.40f;
         bool inner = info.Inner;
-        bool fromBelow = inner ? info.M04 : !info.M04;
-        float side = fromBelow ? 1f : -1f;      // burun hangi tarafta (+1 = ekranda alt)
-        float outDir = inner ? -side : side;      // burundan takım gövdesine doğru
-        int zf = info.ZFeed;
+        bool below = inner ? info.M04 : !info.M04;
+        float side = below ? 1 : -1, outDir = inner ? -side : side;
+        float s = inner ? Math.Min(h * 0.14f, 26) : Math.Min(h * 0.18f, 32);
+        float dc = h * 0.05f, outer = h * 0.38f;
+        float cut = inner ? h * 0.22f : h * 0.20f;
+        float stock = inner ? cut - dc : cut + dc;
 
-        float s = inner ? Math.Min(H * 0.14f, 26f) : Math.Min(H * 0.18f, 32f);
-        float rOuter = H * 0.38f;
-        float rCut = inner ? H * 0.22f : H * 0.20f;
-        float rStock = inner ? rCut - dc : rCut + dc;
-
-        // ---- İş parçası ----
-        var prof = BuildProfile(info.Shape, L0, xFace, xn, rCut, rStock, s, dc, zf);
-        using (var wb = new SolidBrush(C_Work))
-        using (var wp = new Pen(C_WorkEdge, 1.2f))
+        var profile = BuildProfile(info.Shape, left, face, xn, cut, stock, s, dc, info.ZFeed);
+        using var fill = new SolidBrush(C_Work);
+        using var edge = new Pen(C_WorkEdge, 1.2f);
+        void DrawWall(PointF[] points)
         {
-            if (!inner)
-            {
-                var poly = prof.Select(p => new PointF(p.X, cy - p.Y))
-                    .Concat(Enumerable.Reverse(prof).Select(p => new PointF(p.X, cy + p.Y)))
-                    .ToArray();
-                g.FillPolygon(wb, poly);
-                g.DrawPolygon(wp, poly);
-            }
-            else
-            {
-                foreach (float sg in new[] { -1f, 1f })
-                {
-                    var poly = new List<PointF> { new(L0, cy + sg * rOuter), new(xFace, cy + sg * rOuter) };
-                    poly.AddRange(Enumerable.Reverse(prof).Select(p => new PointF(p.X, cy + sg * p.Y)));
-                    var arr = poly.ToArray();
-                    g.FillPolygon(wb, arr);
-                    g.DrawPolygon(wp, arr);
-                }
-            }
+            g.FillPolygon(fill, points);
+            g.DrawPolygon(edge, points);
         }
 
-        DrawCenterLine(g, a, cy);
-
-        // ---- Uç geometrisi ----
-        var P = new PointF(xn, cy + side * rCut);
-        PointF[] insert;
-        PointF? screw = null;
-
-        switch (info.Shape)
+        if (!inner)
         {
-            case Shape.Groove:
-                {
-                    float gw = s * 0.55f * 0.9f, len = s * 1.1f;
-                    insert = [new(xn - gw / 2, P.Y), new(xn + gw / 2, P.Y),
-                          new(xn + gw / 2, P.Y + outDir * len), new(xn - gw / 2, P.Y + outDir * len)];
-                    break;
-                }
-            case Shape.Thread:
-                {
-                    float hgt = s * 0.9f, hw = hgt * 0.577f;
-                    insert = [P, new(xn + hw, P.Y + outDir * hgt), new(xn - hw, P.Y + outDir * hgt)];
-                    break;
-                }
-            default:
-                {
-                    var d = Normalize(new PointF(zf == 0 ? 0f : -zf, outDir));
-                    float L = s * 0.75f;
-                    float hf = noseAngle / 2f * MathF.PI / 180f;
-                    PointF v1 = Add(P, Mul(Rotate(d, hf), L));
-                    PointF v3 = Add(P, Mul(Rotate(d, -hf), L));
-                    PointF v2 = Add(P, Mul(d, 2f * L * MathF.Cos(hf)));
-                    insert = [P, v1, v2, v3];
-                    screw = Add(P, Mul(d, L * MathF.Cos(hf)));
-                    break;
-                }
-        }
-
-        // ---- Sap / bar (Z'ye paralel, sağa uzanır) ----
-        float shIn = P.Y + outDir * s * 0.45f;
-        float shH = inner ? H * 0.17f : H * 0.11f;
-        float shOut = shIn + outDir * shH;
-        float shLeft = insert.Min(p => p.X) + s * 0.1f;
-        var shank = new RectangleF(shLeft, Math.Min(shIn, shOut), a.Right + 4 - shLeft, shH);
-
-        using (var path = RoundedRect(shank, 3))
-        using (var b = CylBrush(shank, C_Shank))
-        using (var p = new Pen(C_ShankEdge, 1f))
-        {
-            g.FillPath(b, path);
-            g.DrawPath(p, path);
-        }
-
-        // ---- Uç ----
-        using (var b = new SolidBrush(C_Insert)) g.FillPolygon(b, insert);
-        using (var p = new Pen(C_InsertEdg, 1.2f)) g.DrawPolygon(p, insert);
-        if (screw is PointF c)
-        {
-            float hr = s * 0.15f;
-            using var b = new SolidBrush(Color.FromArgb(50, 40, 20));
-            g.FillEllipse(b, c.X - hr, c.Y - hr, 2 * hr, 2 * hr);
-        }
-        DrawNoseMark(g, P);
-
-        // ---- İlerleme oku ----
-        if (info.Shape == Shape.Groove)
-        {
-            float ax = xn - s * 0.55f / 2 - 12;
-            using var cap = new AdjustableArrowCap(4, 4);
-            using var fp = new Pen(C_Feed, 2f) { CustomEndCap = cap };
-            g.DrawLine(fp, ax, P.Y + outDir * s * 1.1f, ax, P.Y + outDir * s * 0.15f);
-            using var f = new Font("Segoe UI", 7.5f, FontStyle.Bold);
-            TextRenderer.DrawText(g, "X", f, new Point((int)ax - 16, (int)(P.Y + outDir * s * 0.7f) - 7), C_Feed);
+            DrawWall(profile.Select(p => new PointF(p.X, cy - p.Y))
+                .Concat(profile.AsEnumerable().Reverse().Select(p => new PointF(p.X, cy + p.Y)))
+                .ToArray());
         }
         else
         {
-            float fy = inner ? cy + side * (rOuter + 9) : shOut + outDir * 10;
-            float cx = inner ? xn : xn + 30;
-            if (fy > a.Top + 3 && fy < a.Bottom - 3) DrawFeedZ(g, cx, fy, zf);
-        }
-
-        // ---- Kesim etiketi ----
-        string label = $"{(fromBelow ? "▲  ALTTAN" : "▼  ÜSTTEN")} KESİM  •  {(info.M04 ? "M04" : "M03")}";
-        var sz = TextRenderer.MeasureText(label, Font);
-        float ly = fromBelow ? a.Top + 6 : a.Bottom - sz.Height - 10;
-        DrawPill(g, new RectangleF(a.Right - sz.Width - 22, ly, sz.Width + 14, sz.Height + 4),
-                 label, Color.FromArgb(70, C_Feed), C_Feed);
-    }
-
-    /// <summary>İş parçası profili: X = Z konumu, Y = yarıçap.</summary>
-    private static List<PointF> BuildProfile(Shape shape, float L0, float xFace, float xn,
-        float rCut, float rStock, float s, float dc, int zf)
-    {
-        var p = new List<PointF>();
-        switch (shape)
-        {
-            case Shape.Groove:
-                {
-                    float gw = s * 0.55f;
-                    p.Add(new(L0, rStock));
-                    p.Add(new(xn - gw / 2, rStock)); p.Add(new(xn - gw / 2, rCut));
-                    p.Add(new(xn + gw / 2, rCut)); p.Add(new(xn + gw / 2, rStock));
-                    p.Add(new(xFace, rStock));
-                    break;
-                }
-            case Shape.Thread:
-                {
-                    float pitch = dc * 1.2f;
-                    int trail = zf > 0 ? -1 : 1;  // takımın geçtiği (diş açılmış) taraf
-                    float zAhead = trail > 0 ? L0 : xFace;
-                    float zTrail = trail > 0 ? xFace : L0;
-
-                    p.Add(new(zAhead, rStock));
-                    p.Add(new(xn - trail * pitch / 2, rStock));
-                    p.Add(new(xn, rCut));
-                    float u = 0; bool crest = true;
-                    while (true)
-                    {
-                        u += pitch / 2;
-                        float z = xn + trail * u;
-                        if ((z - zTrail) * trail >= 0) break;
-                        p.Add(new(z, crest ? rStock : rCut));
-                        crest = !crest;
-                    }
-                    p.Add(new(zTrail, p[^1].Y));
-                    if (trail < 0) p.Reverse();
-                    break;
-                }
-            default: // Torna: ilerleme yönünde kesilmemiş, arkada işlenmiş
-                {
-                    float rl = zf > 0 ? rCut : rStock;
-                    float rr = zf > 0 ? rStock : rCut;
-                    p.Add(new(L0, rl)); p.Add(new(xn, rl));
-                    p.Add(new(xn, rr)); p.Add(new(xFace, rr));
-                    break;
-                }
-        }
-        return p;
-    }
-
-    // ================================================================
-    //  MATKAP / KILAVUZ (EKSEN ÜZERİNDE)
-    // ================================================================
-    private void DrawAxial(Graphics g, RectangleF a, ToolInfo info)
-    {
-        float H = a.Height, W = a.Width;
-        float cy = a.Top + H / 2f;
-        float L0 = a.Left - 2;
-        float xFace = a.Left + W * 0.55f;
-        float R = H * 0.36f;
-        float dr = H * 0.11f;
-        float xTip = xFace - W * 0.22f;
-        float cone = dr * 0.6f;               // 118° matkap ucu
-        bool tap = info.Shape == Shape.Tap;
-
-        // ---- İş parçası ----
-        var work = new RectangleF(L0, cy - R, xFace - L0, 2 * R);
-        using (var b = new SolidBrush(C_Work)) g.FillRectangle(b, work);
-        using (var p = new Pen(C_WorkEdge, 1.2f)) g.DrawRectangle(p, work.X, work.Y, work.Width, work.Height);
-
-        // ---- Delik ----
-        PointF[] hole = [new(xFace, cy - dr), new(xTip + cone, cy - dr), new(xTip, cy),
-                         new(xTip + cone, cy + dr), new(xFace, cy + dr)];
-        using (var b = new SolidBrush(C_Back)) g.FillPolygon(b, hole);
-        using (var p = new Pen(C_WorkEdge, 1f))
-        {
-            g.DrawLines(p, hole);
-            if (tap)
+            foreach (float sign in new[] { -1f, 1f })
             {
-                float pitch = dr * 0.35f;
-                g.DrawLines(p, Zigzag(xTip + cone * 2, xFace, cy - dr, cy - dr - dr * 0.2f, pitch).ToArray());
-                g.DrawLines(p, Zigzag(xTip + cone * 2, xFace, cy + dr, cy + dr + dr * 0.2f, pitch).ToArray());
+                var wall = new List<PointF> { new(left, cy + sign * outer), new(face, cy + sign * outer) };
+                wall.AddRange(profile.AsEnumerable().Reverse().Select(p => new PointF(p.X, cy + sign * p.Y)));
+                DrawWall(wall.ToArray());
             }
         }
 
         DrawCenterLine(g, a, cy);
+        PointF tip = new(xn, cy + side * cut);
+        float shOut = PaintRadialTool(g, tip, info.Shape, angle, info.ZFeed, outDir, s,
+            inner ? h * 0.17f : h * 0.11f, a.Right + 4, s * 0.495f);
+        DrawNoseMark(g, tip);
 
-        float right = a.Right + 4;
-        float bodyEnd = xFace + W * (tap ? 0.16f : 0.22f);
+        if (info.Shape == Shape.Groove)
+        {
+            float x = xn - s * 0.275f - 12;
+            using var cap = new AdjustableArrowCap(4, 4);
+            using var p = new Pen(C_Feed, 2) { CustomEndCap = cap };
+            g.DrawLine(p, x, tip.Y + outDir * s * 1.1f, x, tip.Y + outDir * s * 0.15f);
+            TextRenderer.DrawText(g, "X", Font, new Point((int)x - 16, (int)tip.Y - 6), C_Feed);
+        }
+        else
+        {
+            float y = inner ? cy + side * (outer + 9) : shOut + outDir * 10;
+            if (y > a.Top + 3 && y < a.Bottom - 3)
+                DrawFeedZ(g, inner ? xn : xn + 30, y, info.ZFeed);
+        }
+
+        string label = $"{(below ? "▲  ALTTAN" : "▼  ÜSTTEN")} KESİM  •  {(info.M04 ? "M04" : "M03")}";
+        var size = TextRenderer.MeasureText(label, Font);
+        float ly = below ? a.Top + 6 : a.Bottom - size.Height - 10;
+        DrawPill(g, new RectangleF(a.Right - size.Width - 22, ly, size.Width + 14, size.Height + 4),
+            label, Color.FromArgb(70, C_Feed), C_Feed, Font);
+    }
+
+    private static List<PointF> BuildProfile(Shape shape, float left, float face, float xn,
+        float cut, float stock, float s, float dc, int feed)
+    {
+        if (shape == Shape.Groove)
+        {
+            float half = s * 0.275f;
+            return [new(left, stock), new(xn - half, stock), new(xn - half, cut),
+                    new(xn + half, cut), new(xn + half, stock), new(face, stock)];
+        }
+        if (shape == Shape.Thread)
+        {
+            float pitch = dc * 1.2f;
+            int trail = feed > 0 ? -1 : 1;
+            float start = trail > 0 ? left : face, end = trail > 0 ? face : left;
+            var p = new List<PointF> { new(start, stock), new(xn - trail * pitch / 2, stock), new(xn, cut) };
+            for (int i = 1; ; i++)
+            {
+                float z = xn + trail * i * pitch / 2;
+                if ((z - end) * trail >= 0) break;
+                p.Add(new(z, (i & 1) != 0 ? stock : cut));
+            }
+            p.Add(new(end, p[^1].Y));
+            if (trail < 0) p.Reverse();
+            return p;
+        }
+        float l = feed > 0 ? cut : stock, r = feed > 0 ? stock : cut;
+        return [new(left, l), new(xn, l), new(xn, r), new(face, r)];
+    }
+
+    // Ortak radyal takım: iş parçası ve etiket çizmez.
+    private static float PaintRadialTool(Graphics g, PointF tip, Shape shape, float angle,
+        int feed, float dir, float s, float shankHeight, float right, float width)
+    {
+        PointF[] insert;
+        PointF? screw = null;
+        if (shape == Shape.Groove)
+        {
+            float l = tip.X - width / 2, r = tip.X + width / 2, y = tip.Y + dir * s * 1.1f;
+            insert = [new(l, tip.Y), new(r, tip.Y), new(r, y), new(l, y)];
+        }
+        else if (shape == Shape.Thread)
+        {
+            float h = s * 0.9f, w = h * 0.577f;
+            insert = [tip, new(tip.X + w, tip.Y + dir * h), new(tip.X - w, tip.Y + dir * h)];
+        }
+        else
+        {
+            float axis = MathF.Atan2(dir, -feed);
+            float half = angle * MathF.PI / 360, len = s * 0.75f;
+            PointF At(float a, float d) => new(tip.X + MathF.Cos(a) * d, tip.Y + MathF.Sin(a) * d);
+            float center = len * MathF.Cos(half);
+            insert = [tip, At(axis + half, len), At(axis, 2 * center), At(axis - half, len)];
+            screw = At(axis, center);
+        }
+
+        float shIn = tip.Y + dir * s * 0.45f, shOut = shIn + dir * shankHeight;
+        float left = insert.Min(p => p.X) + s * 0.1f;
+        var rect = new RectangleF(left, Math.Min(shIn, shOut), Math.Max(1, right - left), shankHeight);
+        using (var path = RoundedRect(rect, 3))
+        using (var brush = CylBrush(rect, C_Shank))
+        using (var pen = new Pen(C_ShankEdge))
+        {
+            g.FillPath(brush, path);
+            g.DrawPath(pen, path);
+        }
+        using (var brush = new SolidBrush(C_Insert)) g.FillPolygon(brush, insert);
+        using (var pen = new Pen(C_InsertEdg, 1.2f)) g.DrawPolygon(pen, insert);
+        if (screw is PointF c)
+        {
+            float r = s * 0.15f;
+            using var b = new SolidBrush(Color.FromArgb(50, 40, 20));
+            g.FillEllipse(b, c.X - r, c.Y - r, 2 * r, 2 * r);
+        }
+        return shOut;
+    }
+
+    private void DrawAxial(Graphics g, RectangleF a, ToolInfo info)
+    {
+        float cy = a.Top + a.Height / 2, left = a.Left - 2;
+        float face = a.Left + a.Width * 0.55f, outer = a.Height * 0.36f;
+        float dr = a.Height * 0.11f, tip = face - a.Width * 0.22f, cone = dr * 0.6f;
+        bool tap = info.Shape == Shape.Tap;
+        var work = new RectangleF(left, cy - outer, face - left, 2 * outer);
+        using (var b = new SolidBrush(C_Work)) g.FillRectangle(b, work);
+        using var edge = new Pen(C_WorkEdge, 1.2f);
+        g.DrawRectangle(edge, work.X, work.Y, work.Width, work.Height);
+
+        PointF[] hole = [new(face, cy - dr), new(tip + cone, cy - dr), new(tip, cy),
+                         new(tip + cone, cy + dr), new(face, cy + dr)];
+        using (var b = new SolidBrush(C_Back)) g.FillPolygon(b, hole);
+        g.DrawLines(edge, hole);
+        if (tap)
+        {
+            foreach (int sign in new[] { -1, 1 })
+            {
+                var teeth = Zigzag(tip + 2 * cone, face, cy + sign * dr,
+                                   cy + sign * dr * 1.2f, dr * 0.35f);
+                if (teeth.Count >= 2) g.DrawLines(edge, teeth.ToArray());
+            }
+        }
+
+        DrawCenterLine(g, a, cy);
+        float front = tap ? tip + cone : tip;
+        float bodyEnd = face + a.Width * (tap ? 0.16f : 0.22f);
+        PaintAxialTool(g, tap, front, cy, tap ? dr : dr * 0.97f, cone, bodyEnd, a.Right + 4);
+        DrawNoseMark(g, new PointF(front, cy));
+
+        float y = cy - outer - 10;
+        if (y < a.Top + 3) y = cy + outer + 10;
+        if (y < a.Bottom - 3) DrawFeedZ(g, face + a.Width * 0.12f, y, -1);
+
+        const string label = "●  EKSEN ÜZERİNDE";
+        var sz = TextRenderer.MeasureText(label, Font);
+        DrawPill(g, new RectangleF(a.Right - sz.Width - 22, a.Bottom - sz.Height - 10,
+            sz.Width + 14, sz.Height + 4), label, Color.FromArgb(70, C_Feed), C_Feed, Font);
+    }
+
+    // Ortak eksenel takım. front = matkap tepesi veya kılavuzun ön yüzü.
+    private static void PaintAxialTool(Graphics g, bool tap, float front, float cy,
+        float radius, float cone, float bodyEnd, float right)
+    {
+        if (radius <= 0 || right <= front || bodyEnd <= front) return;
+        var bounds = new RectangleF(front, cy - radius, right - front, 2 * radius);
+        using var metal = CylBrush(bounds, C_Drill);
+        using var edge = new Pen(C_ShankEdge, 1f);
 
         if (!tap)
         {
-            // ---- Matkap ----
-            float rr = dr * 0.97f;
             using var path = new GraphicsPath();
             path.AddPolygon(new PointF[]
             {
-                new(xTip, cy), new(xTip + cone, cy - rr), new(right, cy - rr),
-                new(right, cy + rr), new(xTip + cone, cy + rr)
+                new(front, cy), new(front + cone, cy - radius), new(right, cy - radius),
+                new(right, cy + radius), new(front + cone, cy + radius)
             });
-            var bounds = new RectangleF(xTip, cy - rr, right - xTip, 2 * rr);
-            using (var b = CylBrush(bounds, C_Drill)) g.FillPath(b, path);
-
-            // Helis kanallar
-            var st = g.Save();
-            g.SetClip(path, CombineMode.Intersect);
-            using (var fp = new Pen(Color.FromArgb(70, 76, 88), 2.2f))
-                for (float x = xTip; x < bodyEnd; x += dr * 1.3f)
-                    g.DrawLine(fp, x, cy + rr, Math.Min(x + dr * 1.4f, bodyEnd), cy - rr);
-            g.Restore(st);
-
-            using (var p = new Pen(C_ShankEdge, 1f))
+            g.FillPath(metal, path);
+            var state = g.Save();
+            try
             {
-                g.DrawPath(p, path);
-                g.DrawLine(p, bodyEnd, cy - rr, bodyEnd, cy + rr);
+                g.SetClip(path, CombineMode.Intersect);
+                using var flute = new Pen(Color.FromArgb(70, 76, 88), 2.2f);
+                float step = Math.Max(0.25f, radius * 1.34f);
+                for (float x = front; x < bodyEnd; x += step)
+                    g.DrawLine(flute, x, cy + radius, Math.Min(x + step * 1.08f, bodyEnd), cy - radius);
             }
-        }
-        else
-        {
-            // ---- Kılavuz ----
-            float tStart = xTip + cone;
-            float lead = dr * 0.8f;
-            float pitch = dr * 0.35f;
-            var top = new List<PointF> { new(tStart, cy - dr * 0.55f) };
-            top.AddRange(Zigzag(tStart + lead, bodyEnd, cy - dr * 0.95f, cy - dr * 0.75f, pitch));
-            top.Add(new(bodyEnd, cy - dr * 0.75f));
-            top.Add(new(right, cy - dr * 0.75f));
-            var all = top.Concat(Enumerable.Reverse(top).Select(p => new PointF(p.X, 2 * cy - p.Y))).ToArray();
+            finally { g.Restore(state); }
 
-            var bounds = new RectangleF(tStart, cy - dr, right - tStart, 2 * dr);
-            using (var b = CylBrush(bounds, C_Drill)) g.FillPolygon(b, all);
-            using (var p = new Pen(C_ShankEdge, 1f))
-            {
-                g.DrawPolygon(p, all);
-                g.DrawLine(p, bodyEnd, cy - dr * 0.75f, bodyEnd, cy + dr * 0.75f);
-            }
+            g.DrawPath(edge, path);
+            g.DrawLine(edge, bodyEnd, cy - radius, bodyEnd, cy + radius);
+            return;
         }
 
-        DrawNoseMark(g, new PointF(tap ? xTip + cone : xTip, cy));
-
-        // ---- İlerleme oku (her zaman Z−) ----
-        float fy = cy - R - 10;
-        if (fy < a.Top + 3) fy = cy + R + 10;
-        if (fy < a.Bottom - 3) DrawFeedZ(g, xFace + W * 0.12f, fy, -1);
-
-        string label = "●  EKSEN ÜZERİNDE";
-        var sz = TextRenderer.MeasureText(label, Font);
-        DrawPill(g, new RectangleF(a.Right - sz.Width - 22, a.Bottom - sz.Height - 10, sz.Width + 14, sz.Height + 4),
-                 label, Color.FromArgb(70, C_Feed), C_Feed);
+        var top = new List<PointF> { new(front, cy - radius * 0.55f) };
+        top.AddRange(Zigzag(front + radius * 0.8f, bodyEnd, cy - radius,
+                            cy - radius * 0.75f, radius * 0.35f));
+        top.Add(new(bodyEnd, cy - radius * 0.75f));
+        top.Add(new(right, cy - radius * 0.75f));
+        var all = top.Concat(top.AsEnumerable().Reverse().Select(p => new PointF(p.X, 2 * cy - p.Y)))
+                     .ToArray();
+        g.FillPolygon(metal, all);
+        g.DrawPolygon(edge, all);
+        g.DrawLine(edge, bodyEnd, cy - radius * 0.75f, bodyEnd, cy + radius * 0.75f);
     }
 
     // ================================================================
-    //  ORTAK ÇİZİM PARÇALARI
+    // ÖNİZLEME ETİKETLERİ VE GRAFİK YARDIMCILARI
     // ================================================================
     private static void DrawCenterLine(Graphics g, RectangleF a, float cy)
     {
-        using var p = new Pen(C_Center, 1f) { DashPattern = [8f, 3f, 2f, 3f] };
+        using var p = new Pen(C_Center) { DashPattern = [8f, 3f, 2f, 3f] };
         g.DrawLine(p, a.Left, cy, a.Right, cy);
     }
 
-    private static void DrawNoseMark(Graphics g, PointF P)
+    private static void DrawNoseMark(Graphics g, PointF tip)
     {
-        using var p = new Pen(C_Insert, 1f);
-        g.DrawEllipse(p, P.X - 4, P.Y - 4, 8, 8);
-        g.DrawLine(p, P.X - 7, P.Y, P.X + 7, P.Y);
-        g.DrawLine(p, P.X, P.Y - 7, P.X, P.Y + 7);
+        using var p = new Pen(C_Insert);
+        g.DrawEllipse(p, tip.X - 4, tip.Y - 4, 8, 8);
+        g.DrawLine(p, tip.X - 7, tip.Y, tip.X + 7, tip.Y);
+        g.DrawLine(p, tip.X, tip.Y - 7, tip.X, tip.Y + 7);
     }
 
-    private static void DrawFeedZ(Graphics g, float cx, float y, int zf)
+    private static void DrawFeedZ(Graphics g, float x, float y, int feed)
     {
         using var cap = new AdjustableArrowCap(4, 4);
-        using var p = new Pen(C_Feed, 2f) { CustomEndCap = cap };
-        if (zf == 0)
-        {
-            p.CustomStartCap = cap;
-            g.DrawLine(p, cx - 25, y, cx + 25, y);
-        }
-        else
-        {
-            g.DrawLine(p, cx - zf * 25, y, cx + zf * 25, y);
-        }
-
-        string txt = zf < 0 ? "Z−" : zf > 0 ? "Z+" : "Z±";
+        using var p = new Pen(C_Feed, 2) { CustomEndCap = cap };
+        if (feed == 0) p.CustomStartCap = cap;
+        int direction = feed == 0 ? 1 : feed;
+        g.DrawLine(p, x - direction * 25, y, x + direction * 25, y);
         using var f = new Font("Segoe UI", 7.5f, FontStyle.Bold);
-        TextRenderer.DrawText(g, txt, f, new Point((int)cx + 30, (int)y - 8), C_Feed);
+        TextRenderer.DrawText(g, feed < 0 ? "Z−" : feed > 0 ? "Z+" : "Z±",
+            f, new Point((int)x + 30, (int)y - 8), C_Feed);
     }
 
     private static void DrawAxes(Graphics g, PointF o)
     {
         using var cap = new AdjustableArrowCap(3, 3);
-        using var px = new Pen(C_TextDim, 1.2f) { CustomEndCap = cap };
-        g.DrawLine(px, o.X, o.Y, o.X + 20, o.Y);
-        g.DrawLine(px, o.X, o.Y, o.X, o.Y - 20);
-        using var f = new Font("Segoe UI", 7f, FontStyle.Bold);
+        using var p = new Pen(C_TextDim, 1.2f) { CustomEndCap = cap };
+        g.DrawLine(p, o.X, o.Y, o.X + 20, o.Y);
+        g.DrawLine(p, o.X, o.Y, o.X, o.Y - 20);
+        using var f = new Font("Segoe UI", 7, FontStyle.Bold);
         using var b = new SolidBrush(C_TextDim);
         g.DrawString("Z", f, b, o.X + 22, o.Y - 7);
         g.DrawString("X", f, b, o.X - 4, o.Y - 32);
     }
 
-    private void DrawHeader(Graphics g, ToolInfo info)
+    private void DrawHeader(Graphics g, CuttingTool t, ToolInfo info)
     {
-        var t = _tool!;
-        using var fCode = new Font("Consolas", 12f, FontStyle.Bold);
-        using var fBadge = new Font("Segoe UI", 8f);
-
-        string code = GetTCode(t);
+        using var fCode = new Font("Consolas", 12, FontStyle.Bold);
+        using var badge = new Font("Segoe UI", 8);
+        string code = t.TCode;
         TextRenderer.DrawText(g, code, fCode, new Point(10, 10), C_Text);
-        int codeW = TextRenderer.MeasureText(code, fCode).Width;
-
+        int x = 16 + TextRenderer.MeasureText(code, fCode).Width;
         string type = GetTypeText(t);
-        if (!string.IsNullOrEmpty(type))
-        {
-            var tsz = TextRenderer.MeasureText(type, fBadge);
-            DrawPill(g, new RectangleF(16 + codeW, 10, tsz.Width + 14, 20), type,
-                     Color.FromArgb(60, C_Accent), Color.FromArgb(120, 190, 255), fBadge);
-        }
+        int available = Width - 90 - x;
+        if (type.Length > 0 && available > 24)
+            DrawPill(g, new RectangleF(x, 10,
+                Math.Min(available, TextRenderer.MeasureText(type, badge).Width + 14), 20),
+                type, Color.FromArgb(60, C_Accent), Color.FromArgb(120, 190, 255), badge);
 
-        // Kesme yönü harfi
-        DrawPill(g, new RectangleF(Width - 34, 9, 24, 22), GetHandLetter(t),
-                 Color.FromArgb(45, 52, 64), C_Text, fBadge, bold: true);
-
-        // İş mili yönü
-        bool axial = info.Shape is Shape.Drill or Shape.Tap;
-        Color spCol = axial ? C_TextDim : info.M04 ? C_M04 : C_Feed;
+        string hand = t.Hand.ToString();
+        DrawPill(g, new RectangleF(Width - 34, 9, 24, 22), hand.Length > 0 ? hand[..1] : "–",
+            Color.FromArgb(45, 52, 64), C_Text, badge);
+        Color sp = info.Shape is Shape.Drill or Shape.Tap ? C_TextDim : info.M04 ? C_M04 : C_Feed;
         DrawPill(g, new RectangleF(Width - 84, 9, 44, 22), info.M04 ? "M04" : "M03",
-                 Color.FromArgb(55, spCol), spCol, fBadge, bold: true);
+            Color.FromArgb(55, sp), sp, badge);
     }
 
-    private void DrawFooter(Graphics g, int footerH, ToolInfo info, float angle)
+    private void DrawFooter(Graphics g, int h, CuttingTool t, ToolInfo info, float angle)
     {
-        var t = _tool!;
-        var rect = new Rectangle(0, Height - footerH, Width, footerH);
-        using (var b = new SolidBrush(C_Footer)) g.FillRectangle(b, rect);
-
-        using var fName = new Font("Segoe UI", 9f, FontStyle.Bold);
-        using var fSpec = new Font("Consolas", 9f);
-
-        TextRenderer.DrawText(g, GetName(t), fName,
-            new Rectangle(10, rect.Top, Width - 130, footerH), C_Text,
-            TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-
+        int y = Height - h;
+        using (var b = new SolidBrush(C_Footer)) g.FillRectangle(b, 0, y, Width, h);
+        using var fName = new Font("Segoe UI", 9, FontStyle.Bold);
+        using var fSpec = new Font("Consolas", 9);
         string spec = info.Shape switch
         {
-            Shape.Drill or Shape.Tap =>
-                ReadNum(t, "Diameter", "ToolDiameter", "DrillDiameter", "Dia") is double dd
-                    ? FormattableString.Invariant($"Ø{dd:0.###}") : "",
-            Shape.Thread =>
-                ReadNum(t, "Pitch", "ThreadPitch") is double pp
-                    ? FormattableString.Invariant($"P{pp:0.###} • 60°") : "60°",
-            Shape.Groove =>
-                ReadNum(t, "Width", "GrooveWidth", "InsertWidth") is double ww
-                    ? FormattableString.Invariant($"W{ww:0.###}") : "",
-            _ => FormattableString.Invariant($"R{GetNoseRadius(t):0.0##} • {angle:0}°")
+            Shape.Drill or Shape.Tap => Diameter(t) is double d ? $"Ø{d:0.###}" : "",
+            Shape.Groove => GrooveWidth(t) is double w ? $"W{w:0.###}" : "",
+            Shape.Thread => ReadNum(t, "Pitch", "ThreadPitch") is double p ? $"P{p:0.###} • 60°" : "60°",
+            _ => $"R{t.NoseRadius:0.0##} • {angle:0}°"
         };
-
-        TextRenderer.DrawText(g, spec, fSpec,
-            new Rectangle(0, rect.Top, Width - 10, footerH), C_TextDim,
-            TextFormatFlags.VerticalCenter | TextFormatFlags.Right);
+        int sw = TextRenderer.MeasureText(spec, fSpec).Width + 10;
+        TextRenderer.DrawText(g, t.Name ?? "", fName, new Rectangle(10, y, Math.Max(1, Width - sw - 20), h),
+            C_Text, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        TextRenderer.DrawText(g, spec, fSpec, new Rectangle(0, y, Math.Max(1, Width - 10), h),
+            C_TextDim, TextFormatFlags.VerticalCenter | TextFormatFlags.Right);
     }
 
-    // ================================================================
-    //  YARDIMCILAR
-    // ================================================================
-    private void DrawPill(Graphics g, RectangleF r, string text, Color back, Color fore,
-                          Font? font = null, bool bold = false)
+    private static void DrawPill(Graphics g, RectangleF r, string text, Color back, Color fore, Font f)
     {
-        using var path = RoundedRect(r, r.Height / 2f);
-        using (var b = new SolidBrush(back)) g.FillPath(b, path);
-        using var f = new Font(font ?? Font, bold ? FontStyle.Bold : FontStyle.Regular);
+        using var path = RoundedRect(r, r.Height / 2);
+        using var b = new SolidBrush(back);
+        g.FillPath(b, path);
         TextRenderer.DrawText(g, text, f, Rectangle.Round(r), fore,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+            TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
     }
 
-    private static LinearGradientBrush CylBrush(RectangleF r, Color baseC)
+    private static LinearGradientBrush CylBrush(RectangleF r, Color c)
     {
-        var rr = new RectangleF(r.X, r.Y - 1, Math.Max(1, r.Width), Math.Max(1, r.Height) + 2);
-        var b = new LinearGradientBrush(rr, baseC, baseC, LinearGradientMode.Vertical);
-        b.InterpolationColors = new ColorBlend
+        var rect = new RectangleF(r.X, r.Y - 1, Math.Max(1, r.Width), Math.Max(1, r.Height) + 2);
+        return new LinearGradientBrush(rect, c, c, LinearGradientMode.Vertical)
         {
-            Colors = [ControlPaint.Dark(baseC, 0.1f), ControlPaint.Light(baseC, 0.6f), ControlPaint.Dark(baseC, 0.2f)],
-            Positions = [0f, 0.35f, 1f]
+            InterpolationColors = new ColorBlend
+            {
+                Colors = [ControlPaint.Dark(c, 0.1f), ControlPaint.Light(c, 0.6f), ControlPaint.Dark(c, 0.2f)],
+                Positions = [0, 0.35f, 1]
+            }
         };
-        return b;
     }
 
     private static List<PointF> Zigzag(float x1, float x2, float y1, float y2, float pitch)
     {
-        var l = new List<PointF>();
-        bool hi = true;
-        for (float x = x1; x < x2; x += pitch / 2)
+        var points = new List<PointF>();
+        float step = Math.Max(0.1f, pitch / 2);
+        bool high = true;
+        for (float x = x1; x < x2; x += step)
         {
-            l.Add(new PointF(x, hi ? y1 : y2));
-            hi = !hi;
+            points.Add(new(x, high ? y1 : y2));
+            high = !high;
         }
-        l.Add(new PointF(x2, y1));
-        return l;
+        points.Add(new(x2, y1));
+        return points;
     }
 
-    private static GraphicsPath RoundedRect(RectangleF r, float rad)
+    private static GraphicsPath RoundedRect(RectangleF r, float radius)
     {
-        float d = Math.Min(rad * 2, Math.Min(r.Width, r.Height));
         var p = new GraphicsPath();
+        float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
         if (d <= 0) { p.AddRectangle(r); return p; }
         p.AddArc(r.X, r.Y, d, d, 180, 90);
         p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
@@ -669,20 +619,4 @@ public sealed class ToolPreview : Control
         p.CloseFigure();
         return p;
     }
-
-    private static string EnumText(Enum v)
-    {
-        var f = v.GetType().GetField(v.ToString());
-        return f?.GetCustomAttribute<DescriptionAttribute>()?.Description ?? v.ToString();
-    }
-
-    private static PointF Normalize(PointF v)
-    {
-        float l = MathF.Sqrt(v.X * v.X + v.Y * v.Y);
-        return l < 1e-6f ? new PointF(0, 1) : new PointF(v.X / l, v.Y / l);
-    }
-    private static PointF Rotate(PointF v, float a) =>
-        new(v.X * MathF.Cos(a) - v.Y * MathF.Sin(a), v.X * MathF.Sin(a) + v.Y * MathF.Cos(a));
-    private static PointF Add(PointF a, PointF b) => new(a.X + b.X, a.Y + b.Y);
-    private static PointF Mul(PointF v, float k) => new(v.X * k, v.Y * k);
 }

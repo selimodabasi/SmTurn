@@ -9,6 +9,8 @@ namespace SmTurn;
 public sealed class GCodeForm : Form
 {
     private static readonly GCodeOptions Opt = new();
+    internal static string GenerateForSimulation(CamProject project)
+    => new GCodeGenerator(Opt).Generate(project);
 
     private static readonly Color Bg = Color.FromArgb(30, 30, 30);
     private static readonly Color Pnl = Color.FromArgb(45, 45, 48);

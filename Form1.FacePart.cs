@@ -31,7 +31,7 @@ public partial class Form1
             double a = op.FaceAmount;
             AddHit(g, DrawDim(g, SX(-a), x0, row1, yTop, yTop, o, F(a), C_DimAct),
                    "Alın temizleme miktarı", a, v => FacePart.SetFaceAmount(project, op, v));
-            AddHit(g, DrawDimV(g, x0 + 26, Y(0), yX, "Ø" + F(op.X), C_DimAct, SX(-a)),
+            AddHit(g, DrawDimV(g, x0 + 26, Y(-op.X / 2), yX, "Ø" + F(op.X), C_DimAct, SX(-a)),
                    "Alın bitiş çapı (Ø)", op.X, v => op.X = Rd4(Math.Max(0, v)));
         }
         else
@@ -48,7 +48,7 @@ public partial class Form1
                    "Takım genişliği", tw, null, "Takım genişliği seçili kesme takımından gelir.");
             AddHit(g, DrawDim(g, SX(z), x0, row2, yTop, yTop, o, F(-z), C_Dim),
                    "Kesme Z", -z, null, "Kesme Z = alın temizleme + parça genişliği + takım genişliği (otomatik).");
-            AddHit(g, DrawDimV(g, x0 + 26, Y(0), yX, "Ø" + F(op.X), C_DimAct, SX(z + tw / 2)),
+            AddHit(g, DrawDimV(g, x0 + 26, Y(-op.X / 2), yX, "Ø" + F(op.X), C_DimAct, SX(z + tw / 2)),
                    "Kesme çapı (Ø)", op.X, v => op.X = Rd4(Math.Max(0, v)));
         }
 

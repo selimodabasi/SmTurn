@@ -79,6 +79,8 @@ public partial class Form1 : Form
         InitEasyMode();
         InitDimensions();
         InitFacePart();
+        InitDxfImport();
+
         ProjectFiles.JsonOptions = ProjectJson;
         InitStartPage();                          // EN SONDA: açılışta başlangıç sayfası
     }
@@ -110,6 +112,33 @@ public partial class Form1 : Form
             cmsAddOp.Items.Add(b);
         }
     }
+    private void OpenSimulation()
+{
+    if (!hasProject || project.Stock == null) return;
+
+    if (project.Operations.Count == 0)
+    {
+        MessageBox.Show(this, "Simülasyon için en az bir operasyon ekleyin.", "SmTurn");
+        return;
+    }
+
+    try
+    {
+        EndDimEdit(true);
+        string nc = GCodeForm.GenerateForSimulation(project);
+
+        // Modal: simülasyon açıkken ana projedeki operasyon sırası değişmesin.
+        using var sim = new FrmSimulation(project, nc);
+        sim.ShowDialog(this);
+    }
+    catch (Exception ex) when (ex is NotSupportedException or FormatException
+                                  or InvalidOperationException)
+    {
+        MessageBox.Show(this, ex.Message, "Simülasyon başlatılamadı",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+    }
+}
+
 
     private void WireEvents()
     {
@@ -141,7 +170,8 @@ public partial class Form1 : Form
 
         mnuGCode.Click += (_, _) => ShowGCode();
         btnGCode.Click += (_, _) => ShowGCode();
-        btnSimulation.Click += (_, _) => ToggleSimulation();
+        btnSimulation.Click += (_, _) => OpenSimulation();
+
 
         btnDeleteOp.Click += (_, _) => DeleteSelected();
         btnDeleteOperation.Click += (_, _) => DeleteSelected();

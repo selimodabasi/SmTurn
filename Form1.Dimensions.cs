@@ -22,6 +22,77 @@ public partial class Form1
         public bool Inner;
         public int S;
     }
+    private readonly Dictionary<(object Owner, int Slot), PointF> dimOffsets = new();
+    private readonly List<(RectangleF Rect, int Slot)> dimLines = new();
+    private int dimSlot;
+    private int heldSlot = -1;
+    private Point dimDown;
+    private PointF dimBase;
+    private bool movedDim;
+    private DimHit? pressedDim;
+
+    private object DimOwner => (object?)selectedOperation ?? project.Stock!;
+    private PointF NextDimOffset(out int slot)
+    {
+        slot = dimSlot++;
+        return dimOffsets.TryGetValue((DimOwner, slot), out var d) ? d : PointF.Empty;
+    }
+
+    private void RememberLine(PointF a, PointF b, int slot)
+    {
+        // Yatay/dikey ölçü çizgileri; eğik liderde tüm kutuyu seçilebilir yapma.
+        int n = Math.Max(1, (int)Math.Ceiling(
+            Math.Max(Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y)) / 7f));
+        for (int i = 0; i <= n; i++)
+        {
+            float t = (float)i / n;
+            float x = a.X + (b.X - a.X) * t, y = a.Y + (b.Y - a.Y) * t;
+            dimLines.Add((new RectangleF(x - 4, y - 4, 8, 8), slot));
+        }
+    }
+
+    private bool DimPress(MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left) return false;
+        for (int i = dimLines.Count - 1; i >= 0; i--)
+        {
+            if (!dimLines[i].Rect.Contains(e.Location)) continue;
+            heldSlot = dimLines[i].Slot;
+            dimBase = dimOffsets.GetValueOrDefault((DimOwner, heldSlot));
+            dimDown = e.Location;
+            pressedDim = HitDim(e.Location);
+            movedDim = false;
+            picCanvas.Capture = true;
+            return true;
+        }
+        return false;
+    }
+
+    private bool DimMove(MouseEventArgs e)
+    {
+        if (heldSlot < 0) return false;
+        int dx = e.X - dimDown.X, dy = e.Y - dimDown.Y;
+        if (!movedDim && Math.Abs(dx) < 4 && Math.Abs(dy) < 4) return true;
+        movedDim = true;
+        dimOffsets[(DimOwner, heldSlot)] = new PointF(dimBase.X + dx, dimBase.Y + dy);
+        picCanvas.Cursor = Cursors.SizeAll;
+        picCanvas.Invalidate();
+        return true;
+    }
+
+    private bool DimRelease(MouseEventArgs e)
+    {
+        if (heldSlot < 0 || e.Button != MouseButtons.Left) return false;
+        var hit = pressedDim;
+        bool click = !movedDim;
+        heldSlot = -1;
+        pressedDim = null;
+        picCanvas.Capture = false;
+        picCanvas.Cursor = Cursors.Default;
+        if (click && hit != null) BeginDimEdit(hit);
+        return true;
+    }
+
 
     private readonly List<DimHit> dimHits = new();
     private Point dimMouse = new(-10000, -10000);
@@ -51,12 +122,15 @@ public partial class Form1
     private void DrawDimensions(Graphics g)
     {
         dimHits.Clear();
+        dimLines.Clear();
+        dimSlot = 0;
+
         var op = selectedOperation;
 
         if (op is null) { DrawStockDimensions(g); return; }
         if (!project.Operations.Contains(op)) return;
 
-        if (op.IsFacePart) { DrawFacePartDims(g, op); return; }     // ← YENİ
+        if (op.IsFacePart) { DrawFacePartDims(g, op); return; }
         if (op.IsGroove) { DrawGrooveDimensions(g, op); return; }
 
         var c = MakeCtx(op);
@@ -65,7 +139,7 @@ public partial class Form1
         else if (op.IsThread) DrawThreadDims(g, c, op);
         else if (op.IsAxial) DrawAxialDims(g, c, op);
 
-        Hint(g, "Ölçü değerine tıkla = değiştir  •  çift tık = bütün parametreler");
+        Hint(g, "Ölçü değerine tıkla = değiştir  •  eksi yüz mesafesi = taşma  •  çift tık = bütün parametreler");
     }
 
 
@@ -124,23 +198,43 @@ public partial class Form1
 
     // ================================================================
     //  ZİNCİR ÖLÇÜ: sol yüz → işlem → sağ yüz
+    //  Yüz mesafesi işaretli: + = yüzün içinde, − = yüzden taşma.
+    //  Bir yüz mesafesi değişince DİĞER UÇ SABİT kalır, boy değişir.
     // ================================================================
     private void DrawChain(Graphics g, DimCtx c, CamOperation op, double zL, double zR,
                            float yL, float yR, string title, Action<double> setLen)
     {
         float yfl = c.Y(c.FaceR(c.FL + c.Eps)), yfr = c.Y(c.FaceR(c.FR - c.Eps));
-        double gl = zL - c.FL, gr = c.FR - zR;
+        double gl = zL - c.FL;          // + içeride, − sol yüzden taşıyor
+        double gr = c.FR - zR;          // + içeride, − sağ yüzden taşıyor
+        bool always = op.IsTurning;     // tornalamada taşma ayarı için ölçü her zaman görünür
 
-        if (gl > 0.01)
+        if (always || gl > 0.01)
             AddHit(g, DrawDim(g, SX(c.FL), SX(zL), c.Row1, yfl, yL, c.O, F(gl), C_Dim),
-                   "Sol yüze mesafe", gl, v => op.Z = Rd4(op.Z + (c.FL + v) - zL));
+                   "Sol yüze mesafe (− = taşma)", gl, v => SetSpan(op, c.FL + v, zR));   // sağ uç sabit
 
         AddHit(g, DrawDim(g, SX(zL), SX(zR), c.Row1, yL, yR, c.O, F(zR - zL), C_DimAct),
                title, zR - zL, setLen);
 
-        if (gr > 0.01)
+        if (always || gr > 0.01)
             AddHit(g, DrawDim(g, SX(zR), SX(c.FR), c.Row1, yR, yfr, c.O, F(gr), C_Dim),
-                   "Sağ yüze mesafe", gr, v => op.Z = Rd4(op.Z + (c.FR - v) - zR));
+                   "Sağ yüze mesafe (− = taşma)", gr, v => SetSpan(op, zL, c.FR - v));   // sol uç sabit
+    }
+
+    /// <summary>
+    /// İşlemi [zL, zR] aralığına oturtur: Length = zR − zL, sonra Z'yi
+    /// sol uç zL'ye gelecek kadar kaydırır. Z−/Z+ yönünden bağımsız çalışır.
+    /// </summary>
+    private static void SetSpan(CamOperation op, double zL, double zR)
+    {
+        if (zR - zL < 0.01)
+        {
+            System.Media.SystemSounds.Beep.Play();   // uçlar çakışıyor/ters: değişiklik yok
+            return;
+        }
+        op.Length = Rd4(zR - zL);
+        double curL = Math.Min(op.Z, op.ZEnd);       // yeni boyla mevcut sol uç
+        op.Z = Rd4(op.Z + (zL - curL));
     }
 
     // ================================================================
@@ -156,7 +250,7 @@ public partial class Form1
         DrawChain(g, c, op, zL, zR, yEdge, yEdge, "Boy", v => op.Length = Rd4(Math.Max(0.01, v)));
 
         double zx = arc is ArcInfo a1 ? a1.ZMid : (zL + zR) / 2;
-        var rd = DrawDimV(g, ColX(c, 0), c.Y(0), c.Y(r), "Ø" + F(op.X), C_DimAct, SX(zx));
+        var rd = DrawDimV(g, ColX(c, 0), c.Y(-r), c.Y(r), "Ø" + F(op.X), C_DimAct, SX(zx));
         AddHit(g, rd, arc is null ? "Çap (Ø)" : "Tepe çapı (Ø)", op.X, v => op.X = Rd4(Math.Max(0, v)));
 
         if (arc is ArcInfo a)
@@ -250,7 +344,7 @@ public partial class Form1
 
         DrawChain(g, c, op, zL, zR, yr, yr, "Diş boyu", v => op.Length = Rd4(Math.Max(0.01, v)));
 
-        var rd = DrawDimV(g, ColX(c, 0), c.Y(0), yr, "Ø" + F(op.X), C_DimAct, SX(zR));
+        var rd = DrawDimV(g, ColX(c, 0), c.Y(-r), yr, "Ø" + F(op.X), C_DimAct, SX(zR));
         AddHit(g, rd, "Diş çapı (Ø)", op.X, auto ? null : v => op.X = Rd4(Math.Max(0, v)),
                auto ? "Otomatik Konum açık: çap kalan malzemeden hesaplanır." : null);
 
@@ -276,7 +370,7 @@ public partial class Form1
 
         DrawChain(g, c, op, zL, zR, yr, yr, "Delik derinliği", v => op.Length = Rd4(Math.Max(0.01, v)));
 
-        var rd = DrawDimV(g, ColX(c, 0), c.Y(0), yr, "Ø" + F(op.X), C_Dim, SX(zR));
+        var rd = DrawDimV(g, ColX(c, 0), c.Y(-r), yr, "Ø" + F(op.X), C_Dim, SX(zR));
         AddHit(g, rd, "Delik çapı", op.X, null,
                "Delik çapı seçili takımın çapıdır. Değiştirmek için başka bir takım seçin.");
 
@@ -618,16 +712,26 @@ public partial class Form1
     /// <summary>Yüzeyden çıkan ok + yatay sehpa + etiket.</summary>
     private RectangleF DrawLeader(Graphics g, PointF tip, PointF dir, string text, Color c)
     {
-        var end = new PointF(tip.X + dir.X * 36, tip.Y + dir.Y * 36);
+        var off = NextDimOffset(out int slot);
+        var end = new PointF(tip.X + dir.X * 36 + off.X,
+                             tip.Y + dir.Y * 36 + off.Y);
+
         bool right = dir.X >= -0.05f;
         var shelf = new PointF(end.X + (right ? 14 : -14), end.Y);
 
         using (var pen = new Pen(c, 1f)) g.DrawLines(pen, new[] { tip, end, shelf });
-        using (var br = new SolidBrush(c)) ArrowTo(g, br, tip, new PointF(-dir.X, -dir.Y));
+        using (var br = new SolidBrush(c))
+            ArrowTo(g, br, tip, DimUnit(new PointF(tip.X - end.X, tip.Y - end.Y)));
+
 
         var sz = g.MeasureString(text, dimFont);
         float x = right ? shelf.X + 2 : shelf.X - sz.Width - 6;
-        return DrawTag(g, new PointF(x, shelf.Y - sz.Height / 2), text, c);
+        var tag = DrawTag(g, new PointF(x, shelf.Y - sz.Height / 2), text, c);
+        RememberLine(tip, end, slot);
+        RememberLine(end, shelf, slot);
+        dimLines.Add((tag, slot));
+        return tag;
+
     }
 
     /// <summary>Ucu tip'te olan, d yönüne bakan ok.</summary>
@@ -646,6 +750,10 @@ public partial class Form1
     private RectangleF DrawDim(Graphics g, float x1, float x2, float y, float yf1, float yf2,
                                float o, string text, Color c)
     {
+        var off = NextDimOffset(out int slot);
+        y += off.Y;
+        RememberLine(new PointF(x1, y), new PointF(x2, y), slot);
+
         if (x2 < x1) { (x1, x2) = (x2, x1); (yf1, yf2) = (yf2, yf1); }
 
         using var ext = new Pen(Color.FromArgb(140, c), 1f);
@@ -674,11 +782,17 @@ public partial class Form1
         var tr = new RectangleF(cx - sz.Width / 2 - 2, cy - sz.Height / 2, sz.Width + 4, sz.Height);
         using (var bg = new SolidBrush(Color.FromArgb(200, C_Back))) g.FillRectangle(bg, tr);
         g.DrawString(text, dimFont, br, tr.X + 2, tr.Y);
+        dimLines.Add((tr, slot));
+
         return tr;
     }
 
     private RectangleF DrawDimV(Graphics g, float x, float y1, float y2, string text, Color c, float xFrom)
     {
+        var off = NextDimOffset(out int slot);
+        x += off.X;
+        RememberLine(new PointF(x, y1), new PointF(x, y2), slot);
+
         if (y2 < y1) (y1, y2) = (y2, y1);
 
         using var ext = new Pen(Color.FromArgb(140, c), 1f);
@@ -706,6 +820,7 @@ public partial class Form1
         var tr = new RectangleF(x + 6, (y1 + y2) / 2 - sz.Height / 2, sz.Width + 4, sz.Height);
         using (var bg = new SolidBrush(Color.FromArgb(200, C_Back))) g.FillRectangle(bg, tr);
         g.DrawString(text, dimFont, br, tr.X + 2, tr.Y);
+        dimLines.Add((tr, slot));
         return tr;
     }
 

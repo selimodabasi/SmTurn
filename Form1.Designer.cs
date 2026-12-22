@@ -58,7 +58,8 @@
             pnlCenter = new Panel();
             picCanvas = new CamCanvas();
             pnlRight = new Panel();
-            propertyGrid1 = new PropertyGrid();
+            propertyGrid1 = new SmTurn.UI.Controls.OperatorPropertyGrid();
+
             lblProperties = new Label();
             lblToolPreview = new Label();
             toolPreview = new SmTurn.UI.Controls.ToolPreview();

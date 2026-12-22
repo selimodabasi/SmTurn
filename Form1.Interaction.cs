@@ -7,6 +7,177 @@ namespace SmTurn;
 /// <summary>Kanal sürükleme, ölçülendirme ve çift tık popup'ı.</summary>
 public partial class Form1
 {
+    private void ShowQuickOperation(CamOperation op)
+    {
+        var props = System.ComponentModel.TypeDescriptor.GetProperties(op)
+            .Cast<System.ComponentModel.PropertyDescriptor>()
+            .Where(p => p.IsBrowsable && !p.IsReadOnly)
+            .ToArray();
+
+        bool Wanted(System.ComponentModel.PropertyDescriptor p)
+        {
+            string n = p.Name;
+            string d = p.DisplayName.ToLower(
+                System.Globalization.CultureInfo.GetCultureInfo("tr-TR"));
+
+            if (n == "X") return !op.IsAxial;
+            if (n == "Length") return !op.IsFacePart && !op.IsGroove && !op.IsCorner;
+            if (n == "FaceAmount") return op.IsFacing;
+            if (n == "PartWidth") return op.IsParting;
+            if (n == "CornerSize") return op.IsCorner;
+            if (n == "PasoDerinligi" || n == "Feed") return true;
+            if (n.Equals("Rpm", StringComparison.OrdinalIgnoreCase) ||
+                d.Contains("dev/dk") || d.Contains("devir")) return true;
+
+            // Kanal nesnesinin dinamik özellik adları: Groove0_Width vb.
+            if (op.IsGroove && n.StartsWith($"Groove{activeGroove}_",
+                                             StringComparison.OrdinalIgnoreCase))
+                return d.Contains("geniş") || d.Contains("derin") ||
+                       n.EndsWith("_Width") || n.EndsWith("_Depth");
+
+            return false;
+        }
+
+        var fields = props.Where(Wanted)
+            .Where(p => p.Converter.CanConvertFrom(typeof(string)))
+            .ToArray();
+
+        using var dlg = new Form
+        {
+            Text = "Operasyon • Hızlı düzenleme",
+            StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(480, Math.Clamp(150 + 52 * fields.Length, 300, 650)),
+            MinimumSize = new Size(430, 320),
+            BackColor = Color.FromArgb(23, 30, 39),
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 11f),
+            ShowInTaskbar = false,
+            MinimizeBox = false,
+            MaximizeBox = false
+        };
+
+        var header = new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 58,
+            Text = "   " + CamUi.EnumText(op.Tip) + "  /  Kesme ayarları",
+            BackColor = Color.FromArgb(31, 70, 93),
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 13f, FontStyle.Bold),
+            TextAlign = ContentAlignment.MiddleLeft
+        };
+
+        var list = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            ColumnCount = 2,
+            Padding = new Padding(12),
+            GrowStyle = TableLayoutPanelGrowStyle.AddRows
+        };
+        list.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62));
+        list.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
+        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+        scroll.Controls.Add(list);
+
+        var editors = new List<(System.ComponentModel.PropertyDescriptor P, TextBox Box, string Original)>();
+        foreach (var p in fields)
+        {
+            int row = editors.Count;
+            list.RowCount = row + 1;
+            list.RowStyles.Add(new RowStyle(SizeType.Absolute, 47));
+            list.Controls.Add(new Label
+            {
+                Text = p.DisplayName,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Color.FromArgb(199, 214, 226)
+            }, 0, row);
+
+            string original = p.Converter.ConvertToString(p.GetValue(op)) ?? "";
+            var box = new TextBox
+            {
+                Text = original,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(3, 8, 3, 3),
+                BackColor = Color.FromArgb(40, 52, 65),
+                ForeColor = Color.White,
+                BorderStyle = BorderStyle.FixedSingle,
+                TextAlign = HorizontalAlignment.Right
+            };
+            list.Controls.Add(box, 1, row);
+            editors.Add((p, box, original));
+        }
+
+        var buttons = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 52,
+            FlowDirection = FlowDirection.RightToLeft,
+            Padding = new Padding(5)
+        };
+        var apply = new Button
+        {
+            Text = "Uygula",
+            AutoSize = true,
+            BackColor = Color.FromArgb(18, 107, 147),
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat
+        };
+        var cancel = new Button { Text = "Vazgeç", AutoSize = true, DialogResult = DialogResult.Cancel };
+        buttons.Controls.Add(apply);
+        buttons.Controls.Add(cancel);
+        dlg.Controls.Add(scroll);
+        dlg.Controls.Add(buttons);
+        dlg.Controls.Add(header);
+        dlg.AcceptButton = apply;
+        dlg.CancelButton = cancel;
+
+        apply.Click += (_, _) =>
+        {
+            var edits = new List<(System.ComponentModel.PropertyDescriptor P, object? Old, object? New)>();
+            foreach (var (p, box, original) in editors)
+            {
+                if (box.Text == original) continue;
+                try
+                {
+                    string input = box.Text.Trim();
+                    object? value;
+                    if (p.PropertyType == typeof(double))
+                    {
+                        if (!TryParseNum(input, out double v) || !double.IsFinite(v) || v < 0)
+                            throw new FormatException("Sıfır veya pozitif bir sayı girin.");
+                        value = v;
+                    }
+                    else value = p.Converter.ConvertFromString(input);
+                    edits.Add((p, p.GetValue(op), value));
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(dlg, $"{p.DisplayName}: {ex.Message}", "Geçersiz değer");
+                    box.Focus(); box.SelectAll();
+                    return;
+                }
+            }
+
+            int written = 0;
+            try
+            {
+                foreach (var edit in edits) { edit.P.SetValue(op, edit.New); written++; }
+            }
+            catch (Exception ex)
+            {
+                for (int i = written - 1; i >= 0; i--) edits[i].P.SetValue(op, edits[i].Old);
+                MessageBox.Show(dlg, ex.GetBaseException().Message, "Değişiklik uygulanamadı");
+                return;
+            }
+            if (written > 0) AfterDimEdit();
+            dlg.DialogResult = DialogResult.OK;
+        };
+
+        dlg.ShowDialog(this);
+    }
+
     private enum GrooveDragMode { Move, Left, Right, Depth }
 
     private readonly record struct GrooveHit(CamOperation Op, int Index, GrooveDragMode Mode);
@@ -48,7 +219,11 @@ public partial class Form1
         picCanvas.MouseDoubleClick += Canvas_MouseDoubleClick;
         picCanvas.KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) CloseCallout(); };
 
-        propertyGrid1.PropertySort = PropertySort.Categorized;   // kanal alanları mantıklı sırada
+        propertyGrid1.Font = new Font("Segoe UI", 13f);
+        propertyGrid1.ToolbarVisible = false;
+        propertyGrid1.HelpVisible = false;
+        propertyGrid1.PropertySort = PropertySort.NoSort;
+
         propertyGrid1.PropertyValueChanged += Grid_PropertyValueChanged;
 
         callout = new OperationCallout { Visible = false };
@@ -103,6 +278,7 @@ public partial class Form1
     // ================================================================
     private void Canvas_MouseDown(object? s, MouseEventArgs e)
     {
+        if (DimPress(e)) return;
         if (e.Button != MouseButtons.Left) { EndDimEdit(true); PicCanvas_MouseDown(s, e); return; }
         // kaydırma
         picCanvas.Focus();
@@ -138,6 +314,7 @@ public partial class Form1
 
     private void Canvas_MouseMove(object? s, MouseEventArgs e)
     {
+        if (DimMove(e)) return;
         if (dimBox is null) PicCanvas_MouseMove(s, e);   // düzenleme sırasında odağı çalmasın
 
 
@@ -161,6 +338,7 @@ public partial class Form1
 
     private void Canvas_MouseUp(object? s, MouseEventArgs e)
     {
+        if (DimRelease(e)) return;
         if (grooveDrag is null) return;
         grooveDrag = null;
         picCanvas.Capture = false;

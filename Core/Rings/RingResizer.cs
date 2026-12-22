@@ -83,33 +83,59 @@ public static class RingResizer
         if (st is null || newW <= 0) return false;
 
         var part = FacePart.Parting(p);
-        double z0, w0;
-        if (st.IsRing) { z0 = 0; w0 = st.RingWidth; }
-        else if (part is not null) { z0 = -FacePart.FaceTotal(p); w0 = part.PartWidth; }
+        double zR, w0;                       // zR: temizlenmiş sağ alın, w0: eski genişlik
+        if (st.IsRing) { zR = -FacePart.FaceTotal(p); w0 = st.RingWidth; }
+        else if (part is not null) { zR = -FacePart.FaceTotal(p); w0 = part.PartWidth; }
         else return false;
         if (w0 <= 0) return false;
 
         double k = newW / w0;
         if (Math.Abs(k - 1) < 1e-6) return true;
+        double dW = newW - w0;
+        double zL = zR - w0;                 // eski sol alın
+
+        // Parça içi oranla; sağ alın dışı sabit; sol alın dışı sol alınla birlikte kayar
+        double Map(double z) =>
+            z >= zR ? z
+          : z <= zL ? z - dW
+          : zR + (z - zR) * k;
+
         if (st.IsRing) st.RingWidth = R(newW); else part!.PartWidth = R(newW);
 
         foreach (var op in p.Operations)
         {
             if (op.IsFacePart) continue;                      // alın / kesme kendi hesaplanır
-            op.Z = R(z0 + (op.Z - z0) * k);                   // temizlenmiş alına göre oranla
-            if (!op.IsCorner) op.Length = R(op.Length * k);
-            op.MirrorDistance = R(op.MirrorDistance * k);
+
+            if (op.IsCorner)
+            {
+                // Position() ile aynı tanım: ayna köşe = Z + CornerZDir * MirrorDistance
+                double nz = Map(op.Z);
+                double nm = Map(op.Z + op.CornerZDir * op.MirrorDistance);
+                op.Z = R(nz);
+                op.MirrorDistance = R(Math.Abs(nm - nz));
+                continue;
+            }
 
             if (op.IsGroove)
             {
                 op.EnsureGrooves();
                 foreach (var g in op.Grooves)
                 {
-                    g.Z = R(z0 + (g.Z - z0) * k);
-                    g.Width = R(Math.Max(0.1, g.Width * k));
+                    g.Z = R(Map(g.Z));
+                    g.Width = R(Math.Max(0.1, g.Width * k));  // mevcut davranış korundu
                 }
+                op.MirrorDistance = R(op.MirrorDistance * k);
+                continue;                                     // op.Z/Length: PositionGrooves yeniden yazar
             }
+
+            // Tornalama, diş, delme: iki ucu ayrı dönüştür, uzunluğu yeniden hesapla
+            double n1 = Map(op.Z);
+            double n2 = Map(op.Z + op.ZSign * op.Length);
+            op.Z = R(n1);
+            op.Length = R(Math.Abs(n2 - n1));
+            op.MirrorDistance = R(op.MirrorDistance * k);
         }
         return true;
     }
+
 }

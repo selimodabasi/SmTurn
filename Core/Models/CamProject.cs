@@ -107,7 +107,7 @@ public sealed partial class CamOperation : IPropertyFilter
     public int Speed { get; set; } = 1200;
 
     [Category("2. Kesim"), DisplayName("İlerleme F / Adım"), Description("mm/dev. Diş/kılavuzda hatve.")]
-    public double Feed { get; set; } = 0.2;
+    public double Feed { get; set; } = 120;
 
     // ---------- 3. Geometri ----------
     [Category("3. Geometri"), DisplayName("Otomatik Konum"), RefreshProperties(RefreshProperties.All),
