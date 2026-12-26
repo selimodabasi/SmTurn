@@ -328,7 +328,7 @@ public sealed partial class FrmSimulation : Form
     // ================================================================
     //  YÜKLEME
     // ================================================================
-    public void Load(string gcode)
+    public new void Load(string gcode)
     {
         Pause();
         lines = gcode.Replace("\r", "").Split('\n');

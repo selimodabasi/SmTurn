@@ -1,21 +1,34 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
-  <PropertyGroup>
-	  <ApplicationIcon>Images\smturn.ico</ApplicationIcon>
-	  <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
-    <Nullable>enable</Nullable>
-    <UseWindowsForms>true</UseWindowsForms>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <UserSecretsId>3e763eb8-cc9a-45d8-adc7-d663adaae743</UserSecretsId>
-  </PropertyGroup>
+	<PropertyGroup>
+		<Version>1.0.0</Version>
+
+		<ApplicationIcon>Images\smturn.ico</ApplicationIcon>
+		<OutputType>WinExe</OutputType>
+		<TargetFramework>net10.0-windows</TargetFramework>
+		<Nullable>enable</Nullable>
+		<UseWindowsForms>true</UseWindowsForms>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<UserSecretsId>3e763eb8-cc9a-45d8-adc7-d663adaae743</UserSecretsId>
+
+		<!-- Sürüm bilgisi: splash ekranı ve setup dosya adı buradan okur -->
+		<AssemblyName>SmTurn</AssemblyName>
+		<Product>SmTurn</Product>
+		<Version>1.0.0</Version>
+		<Company>SmTurn</Company>
+		<Copyright>© SmTurn</Copyright>
+		<Description>CNC Torna CAM Yazılımı</Description>
+	</PropertyGroup>
+
 	<ItemGroup>
 		<!-- Pencere ikonları için: exe'nin içine gömülür -->
 		<EmbeddedResource Include="Images\smturn.ico" LogicalName="SmTurn.smturn.ico" />
 
-		<!-- .smt dosya ikonu: exe'nin yanına kopyalanır (Images klasörü olmadan) -->
-		<None Update="Images\smturn-doc.ico" CopyToOutputDirectory="PreserveNewest" Link="smturn-doc.ico" />
-	</ItemGroup>
+		<!-- .smt dosya ikonu: exe'nin yanına kopyalanır, tek dosya paketine girmez -->
+		<None Update="Images\smturn-doc.ico" CopyToOutputDirectory="PreserveNewest" Link="smturn-doc.ico" ExcludeFromSingleFile="true" />
 
+		<!-- İlk kurulum şablonları: exe'nin yanında Defaults klasörü olarak durur -->
+		<None Update="Defaults\**\*" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+	</ItemGroup>
 
 </Project>

@@ -1,5 +1,9 @@
-﻿using System;
+﻿using SmTurn.Core.Models;
+using SmTurn.Services;
+using SmTurn.UI.Controls;
+using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
@@ -7,9 +11,6 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Windows.Forms;
-using SmTurn.Core.Models;
-using SmTurn.Services;
-using SmTurn.UI.Controls;
 
 namespace SmTurn.Dxf;
 
@@ -399,7 +400,7 @@ internal sealed class DxfCanvas : Control
     private string layer = "";
     private double axisY;
     private bool frontRight = true;
-
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Func<CamProject>? Project { get; set; }
     public double XRef { get; private set; }
     public double PartZMin { get; private set; }
@@ -861,6 +862,7 @@ internal sealed class PickCard : Panel
     private bool filling;
 
     public DxfSel? Current { get; private set; }
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Func<OpTip, string?>? DefaultTool { get; set; }
     public bool IsDropped => cmbType.DroppedDown || cmbTool.DroppedDown;
     public event Action<OpTip, string>? AddClicked;

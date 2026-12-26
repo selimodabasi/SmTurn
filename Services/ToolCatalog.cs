@@ -13,8 +13,7 @@ public static class ToolCatalog
 
     public static List<CuttingTool> Tools { get; private set; } = new();
 
-    public static string FilePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SmTurn", "tools.json");
+    public static string FilePath => AppPaths.ToolsFile;
 
     public static void Load()
     {

@@ -1,0 +1,29 @@
+{
+  "Name": "Fanuc 0-T",
+  "Extension": ".nc",
+  "Header": [
+    "%",
+    "O{PROG}"
+  ],
+  "SafetyBlock": "G21 G40 G97 G98",
+  "Footer": [
+    "{END}",
+    "%"
+  ],
+  "LineNumbers": false,
+  "LineStep": 10,
+  "Decimals": 3,
+  "CommentsUpper": true,
+  "CommentsAscii": true,
+  "CommentMaxLen": 60,
+  "FeedPerMin": "G98",
+  "FeedPerRev": "G99",
+  "ThreadPerRev": false,
+  "ToolFormat": "T{T2}{O2}",
+  "Cycles": "IkiBlok",
+  "SpindleCW": "M03",
+  "SpindleCCW": "M04",
+  "SpindleStop": "M05",
+  "MaxRpmFormat": "G50 S{S}",
+  "DwellFormat": "G04 X{SEC}"
+}

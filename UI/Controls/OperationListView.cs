@@ -1,4 +1,5 @@
-﻿using System.Drawing.Drawing2D;
+﻿using System.ComponentModel;
+using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 
 namespace SmTurn.UI.Controls;
@@ -48,7 +49,7 @@ public sealed class OperationListView : Control
         TabStop = true;
         timer.Tick += (_, _) => Animate();
     }
-
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public CamOperation? SelectedItem
     {
         get => selected;

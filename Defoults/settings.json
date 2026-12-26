@@ -1,0 +1,22 @@
+{
+  "Operator": "selim",
+  "ProgramNumber": 1,
+  "PostName": "Fanuc 0-T",
+  "EndCode": "M30",
+  "SafeX": 100,
+  "SafeZ": 50,
+  "ClearX": 2,
+  "ClearZ": 2,
+  "MaxRpm": 4000,
+  "WriteG50": true,
+  "XSide": "HepsiPozitif",
+  "CoolantOn": "M08",
+  "CoolantOff": "M09",
+  "BarFeedMCode": "M50",
+  "BarFeedFormat": "{M} Z{L}",
+  "BarFeedPos": "ProgramBasi",
+  "NoseComp": "CAM",
+  "Roughing": "CAM_Pasolari",
+  "RoughRetract": 0.5,
+  "AngleMargin": 3
+}

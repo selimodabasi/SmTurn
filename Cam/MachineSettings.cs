@@ -94,9 +94,7 @@ public sealed class MachineSettings
         Converters = { new JsonStringEnumConverter() }
     };
 
-    private static string FilePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SmTurn", "settings.json");
-
+    private static string FilePath => AppPaths.SettingsFile;
     private static MachineSettings? current;
     public static MachineSettings Current => current ??= Load();
 
